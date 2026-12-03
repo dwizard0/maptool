@@ -151,6 +151,12 @@ by the account that runs the server, so other accounts cannot stop it.
 From PowerShell, `Start-Process MapTool.exe -ArgumentList '-headless-stop:<file>' -Wait -PassThru`
 shows the exit code, since `MapTool.exe` has no console.
 
+**`MapTool-console.exe`**, installed beside `MapTool.exe` on Windows, is the
+same program in a console window. A server started with
+`MapTool-console.exe -headless:<file>` shows its output in that window and
+stops cleanly with Ctrl+C, and `MapTool-console.exe -headless-stop:<file>`
+prints its result and sets `%ERRORLEVEL%` like any console program.
+
 **Memory.** The server holds the whole campaign, including every add-on's
 game data, and builds a copy of it for each client that joins. 2G is plenty
 for most frameworks, but large ones need more: the Pathfinder 2e framework

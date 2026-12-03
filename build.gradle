@@ -324,6 +324,9 @@ runtime {
             println "Setting Windows installer options with upgrade uuid = " + winUpgradeUUID
             resourceDir = file('package/windows')
             imageOptions += ['--icon', 'package/windows/' + project.name + developerRelease + '.ico']
+            // MapTool-console.exe: the same program in a console window, for a headless server.
+            imageOptions += ['--add-launcher',
+                             project.name + '-console=' + file('package/windows/console-launcher.properties').absolutePath]
             installerOptions += [
                     '--win-dir-chooser',
                     '--win-shortcut',
