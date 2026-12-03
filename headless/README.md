@@ -55,8 +55,8 @@ Configuration is entirely environmental.
 |---|---|---|
 | `MAPTOOL_PORT` | 51234 | listening port |
 | `MAPTOOL_NAME` | MapTool Headless | server name |
-| `MAPTOOL_GM_PASSWORD` | gm | GM password |
-| `MAPTOOL_PLAYER_PASSWORD` | player | player password |
+| `MAPTOOL_GM_PASSWORD` | gm | GM password; passed to the server in its environment, not on its command line |
+| `MAPTOOL_PLAYER_PASSWORD` | player | player password; likewise |
 | `MAPTOOL_PASSWORD_FILE` | false | per-player passwords instead of the two shared ones; see below |
 | `MAPTOOL_CAMPAIGN` | (none) | campaign to load; a basic campaign if unset |
 | `MAPTOOL_SAVE` | `<apphome>/server/campaign.cmpgn` | where autosave writes |
@@ -329,8 +329,5 @@ worth knowing if you are reading that code:
 
 - **Macros run on clients, not here.** The server stores macro definitions and
   relays the results; it has no "run this" handler.
-- **Chat identity and impersonation** still live in a Swing panel upstream, so
-  anything server-side that would need them is not available. See
-  `notes/session-state-design.md`.
 - **No admin interface.** Everything is set at startup; there is no way to
   change policy or kick a player while it runs.
