@@ -18,6 +18,7 @@ import net.rptools.maptool.client.MapTool;
 import net.rptools.maptool.client.functions.UserDefinedMacroFunctions;
 import net.rptools.maptool.client.macro.MacroManager;
 import net.rptools.maptool.client.script.javascript.JSScriptEngine;
+import net.rptools.maptool.model.Campaign;
 import net.rptools.maptool.model.gamedata.DataStoreManager;
 import net.rptools.maptool.model.library.LibraryManager;
 
@@ -28,13 +29,12 @@ import net.rptools.maptool.model.library.LibraryManager;
 public class CampaignManager {
 
   /**
-   * Discards the campaign data this client holds, and tells the server to discard its copy.
+   * Clears campaign data that is not stored in the {@link Campaign} object, and tells the server to
+   * remove the campaign's add-on libraries.
    *
-   * <p>Use this when the campaign in a running game is being replaced, such as opening another
-   * campaign or starting a new one: the replacement publishes the add-on libraries and game data it
-   * brings with it, but nothing would otherwise remove what the previous campaign left on the
-   * server. {@link #clearCampaignData()} is the one to use when this client is merely letting go of
-   * a campaign, which happens on both sides of every connection.
+   * <p>Use this when the campaign in a running game is being replaced, such as by opening a
+   * campaign or starting a new one. The new campaign publishes the add-on libraries it brings, but
+   * without this the server and the other players would keep the old campaign's.
    */
   public void replaceCampaignData() {
     clearCampaignData();
@@ -43,7 +43,8 @@ public class CampaignManager {
   }
 
   /**
-   * Discards the campaign data this client holds, without telling the server.
+   * Clears campaign data that is not stored in the {@link Campaign} object, in this client only.
+   * This is called when a campaign is sent from the server, and when leaving a server.
    *
    * @see #replaceCampaignData()
    */
@@ -51,7 +52,7 @@ public class CampaignManager {
     // Campaign state is cleared before the UI that displays it. If a panel throws, the
     // libraries, script contexts and data stores of the outgoing campaign have already been
     // released rather than leaking into the campaign about to be loaded.
-    JSScriptEngine.resetContexts();
+    JSScriptEngine.getInstance().resetContexts();
     new LibraryManager().deregisterAllLibraries();
     new DataStoreManager().getDefaultDataStoreForRemoteUpdate().clear();
     UserDefinedMacroFunctions.getInstance().clearUserDefinedFunctions();

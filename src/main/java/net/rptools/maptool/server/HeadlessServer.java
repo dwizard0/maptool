@@ -35,6 +35,7 @@ import net.rptools.maptool.client.MapTool;
 import net.rptools.maptool.client.walker.WalkerMetric;
 import net.rptools.maptool.model.Campaign;
 import net.rptools.maptool.model.CampaignFactory;
+import net.rptools.maptool.model.ModelThread;
 import net.rptools.maptool.model.library.LibraryManager;
 import net.rptools.maptool.model.library.url.LibraryURLStreamHandler;
 import net.rptools.maptool.model.player.DefaultPlayerDatabase;
@@ -119,6 +120,11 @@ public class HeadlessServer {
     // to a directory literally named that.
     AppUtil.initLogging();
     Logger log = LogManager.getLogger(HeadlessServer.class);
+
+    // The campaign model is confined to one thread. A client uses the event dispatch thread; a
+    // server with no user interface owns a thread of its own, chosen here before any model work.
+    // Not earlier: ModelThread creates a Logger, which must wait for the logging setup above.
+    ModelThread.useDedicatedThread();
     if (settingsError != null) {
       throw settingsError;
     }

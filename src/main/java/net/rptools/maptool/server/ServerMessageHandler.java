@@ -28,7 +28,6 @@ import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
 import net.rptools.clientserver.simple.MessageHandler;
 import net.rptools.lib.MD5Key;
-import net.rptools.lib.ModelThread;
 import net.rptools.maptool.client.ClientMessageHandler;
 import net.rptools.maptool.client.MapTool;
 import net.rptools.maptool.client.ServerCommandClientImpl;
@@ -39,6 +38,7 @@ import net.rptools.maptool.events.MapToolEventBus;
 import net.rptools.maptool.model.*;
 import net.rptools.maptool.model.AssetManager;
 import net.rptools.maptool.model.InitiativeList.TokenInitiative;
+import net.rptools.maptool.model.ModelThread;
 import net.rptools.maptool.model.Zone.VisionType;
 import net.rptools.maptool.model.drawing.Drawable;
 import net.rptools.maptool.model.drawing.DrawnElement;
@@ -397,6 +397,10 @@ public class ServerMessageHandler implements MessageHandler {
           handle(msg.getDeleteLookupTableMsg());
           sendToClients(id, msg);
         }
+        case SET_SHOW_COORDINATES_MSG -> {
+          handle(msg.getSetShowCoordinatesMsg());
+          sendToClients(id, msg);
+        }
         default -> log.warn(msgType + " not handled.");
       }
       // After the switch, not before: by now the change has been applied or queued on the model
@@ -534,15 +538,25 @@ public class ServerMessageHandler implements MessageHandler {
         });
   }
 
-  private void handle(UpdateTokenPropertyMsg msg) {
+  private void handle(UpdateTokenMsg msg) {
     ModelThread.invokeLater(
         () -> {
-          Zone zone = server.getCampaign().getZone(GUID.valueOf(msg.getZoneGuid()));
-          Token token = zone.getToken(GUID.valueOf(msg.getTokenGuid()));
-          token.updateProperty(
-              zone,
-              Token.Update.valueOf(msg.getProperty().name()),
-              msg.getValuesList()); // update server version of token
+          var zoneGUID = GUID.fromDto(msg.getZoneGuid());
+          var tokenGUID = GUID.fromDto(msg.getTokenGuid());
+
+          var zone = server.getCampaign().getZone(zoneGUID);
+          if (zone == null) {
+            // Nothing to apply it to.
+            return;
+          }
+
+          var token = zone.getToken(tokenGUID);
+          if (token == null) {
+            // Nothing to apply it to.
+            return;
+          }
+
+          token.updateProperties(zone, msg.getUpdateList());
         });
   }
 
@@ -902,6 +916,19 @@ public class ServerMessageHandler implements MessageHandler {
         });
   }
 
+  private void handle(SetShowCoordinatesMsg msg) {
+    ModelThread.invokeLater(
+        () -> {
+          var zoneGUID = GUID.valueOf(msg.getZoneGuid());
+          Zone.ShowCoordinates showCoordinates =
+              Zone.ShowCoordinates.valueOf(msg.getShowCoordinates().name());
+          var zone = server.getCampaign().getZone(zoneGUID);
+          if (zone != null) {
+            zone.setShowCoordinates(showCoordinates);
+          }
+        });
+  }
+
   private void sendToClients(String excludedId, Message message) {
     server.broadcastMessage(new String[] {excludedId}, message);
   }
@@ -985,11 +1012,10 @@ public class ServerMessageHandler implements MessageHandler {
     if (newToken) {
       // don't send whole token back to sender, instead just send new ZOrder
       var msg =
-          UpdateTokenPropertyMsg.newBuilder()
-              .setZoneGuid(zoneGUID.toString())
-              .setTokenGuid(token.getId().toString())
-              .setProperty(TokenUpdateDto.valueOf(Token.Update.setZOrder.name()))
-              .addValues(0, TokenPropertyValueDto.newBuilder().setIntValue(zOrder));
+          UpdateTokenMsg.newBuilder()
+              .setZoneGuid(zoneGUID.toDto())
+              .setTokenGuid(token.getId().toDto())
+              .addUpdate(TokenUpdateDto.newBuilder().setSetZ(zOrder));
       server.sendMessage(clientId, Message.newBuilder().setUpdateTokenPropertyMsg(msg).build());
     }
   }
@@ -1178,12 +1204,9 @@ public class ServerMessageHandler implements MessageHandler {
   }
 
   /**
-   * Apply a change of a zone's map image to the server's own copy of the zone.
-   *
-   * <p>A board is zone state, not a view setting, so without this the server keeps whatever board
-   * the zone was loaded with: the change is lost from every save, and a client that joins later
-   * receives the old board. The asset itself needs no special handling here, as {@code
-   * ServerCommand.setBoard} sends it to the server before sending this message.
+   * Applies a change of a zone's board to the server's own copy of the zone, so that a client that
+   * joins later is sent the board as it is now. {@code ServerCommand.setBoard} sends the board's
+   * asset to the server before this message.
    *
    * @param msg the message describing the new board
    */

@@ -36,9 +36,9 @@ import net.rptools.maptool.client.MapToolVariableResolver;
 import net.rptools.maptool.client.functions.json.JSONMacroFunctions;
 import net.rptools.maptool.client.ui.zone.renderer.ZoneRenderer;
 import net.rptools.maptool.language.I18N;
-import net.rptools.maptool.model.Grid;
+import net.rptools.maptool.model.GUID;
+import net.rptools.maptool.model.GridType;
 import net.rptools.maptool.model.Token;
-import net.rptools.maptool.model.TokenFootprint;
 import net.rptools.maptool.model.TokenProperty;
 import net.rptools.maptool.model.Zone;
 import net.rptools.maptool.model.gamedata.MTScriptDataConversion;
@@ -145,8 +145,7 @@ public class TokenPropertyFunctions extends AbstractFunction {
     if (functionName.equalsIgnoreCase("setPropertyType")) {
       FunctionUtil.checkNumberParam(functionName, parameters, 1, 3);
       Token token = FunctionUtil.getTokenFromParam(resolver, functionName, parameters, 1, 2);
-      MapTool.serverCommand()
-          .updateTokenProperty(token, Token.Update.setPropertyType, parameters.get(0).toString());
+      MapTool.serverCommand().setTokenPropertyType(token, parameters.get(0).toString());
       return "";
     }
 
@@ -221,7 +220,7 @@ public class TokenPropertyFunctions extends AbstractFunction {
     if (functionName.equalsIgnoreCase("setPC")) {
       FunctionUtil.checkNumberParam(functionName, parameters, 0, 2);
       Token token = FunctionUtil.getTokenFromParam(resolver, functionName, parameters, 0, 1);
-      MapTool.serverCommand().updateTokenProperty(token, Token.Update.setPC);
+      MapTool.serverCommand().setTokenType(token, Token.Type.PC);
       return "";
     }
 
@@ -231,7 +230,7 @@ public class TokenPropertyFunctions extends AbstractFunction {
     if (functionName.equalsIgnoreCase("setNPC")) {
       FunctionUtil.checkNumberParam(functionName, parameters, 0, 2);
       Token token = FunctionUtil.getTokenFromParam(resolver, functionName, parameters, 0, 1);
-      MapTool.serverCommand().updateTokenProperty(token, Token.Update.setNPC);
+      MapTool.serverCommand().setTokenType(token, Token.Type.NPC);
       return "";
     }
 
@@ -264,7 +263,8 @@ public class TokenPropertyFunctions extends AbstractFunction {
     if (functionName.equalsIgnoreCase("getSize")) {
       FunctionUtil.checkNumberParam(functionName, parameters, 0, 2);
       Token token = FunctionUtil.getTokenFromParam(resolver, functionName, parameters, 0, 1);
-      return getSize(token);
+      Zone zone = token.getZoneRenderer().getZone();
+      return getSize(zone, token);
     }
 
     /*
@@ -273,14 +273,15 @@ public class TokenPropertyFunctions extends AbstractFunction {
     if (functionName.equalsIgnoreCase("setSize")) {
       FunctionUtil.checkNumberParam(functionName, parameters, 1, 3);
       Token token = FunctionUtil.getTokenFromParam(resolver, functionName, parameters, 1, 2);
-
-      return setSize(token, parameters.get(0).toString());
+      Zone zone = token.getZoneRenderer().getZone();
+      return setSize(zone, token, parameters.get(0).toString());
     }
 
     if (functionName.equalsIgnoreCase("resetSize")) {
       FunctionUtil.checkNumberParam(functionName, parameters, 0, 2);
       Token token = FunctionUtil.getTokenFromParam(resolver, functionName, parameters, 0, 1);
-      resetSize(token);
+      Zone zone = token.getZoneRenderer().getZone();
+      resetSize(zone, token);
 
       return "";
     }
@@ -323,7 +324,7 @@ public class TokenPropertyFunctions extends AbstractFunction {
       String property = parameters.get(0).toString();
       Token token = FunctionUtil.getTokenFromParam(resolver, functionName, parameters, 1, 2);
 
-      MapTool.serverCommand().updateTokenProperty(token, Token.Update.resetProperty, property);
+      MapTool.serverCommand().resetTokenProperty(token, property);
       return "";
     }
 
@@ -336,7 +337,7 @@ public class TokenPropertyFunctions extends AbstractFunction {
       String value = parameters.get(1).toString();
 
       Token token = FunctionUtil.getTokenFromParam(resolver, functionName, parameters, 2, 3);
-      MapTool.serverCommand().updateTokenProperty(token, Token.Update.setProperty, property, value);
+      MapTool.serverCommand().setTokenProperty(token, property, value);
       return "";
     }
 
@@ -456,7 +457,7 @@ public class TokenPropertyFunctions extends AbstractFunction {
       FunctionUtil.checkNumberParam(functionName, parameters, 1, 3);
       String gmNotes = parameters.get(0).toString();
       Token token = FunctionUtil.getTokenFromParam(resolver, functionName, parameters, 1, 2);
-      MapTool.serverCommand().updateTokenProperty(token, Token.Update.setGMNotes, gmNotes);
+      MapTool.serverCommand().setTokenGmNotes(token, gmNotes);
       return token.getGMNotes();
     }
 
@@ -477,7 +478,7 @@ public class TokenPropertyFunctions extends AbstractFunction {
       FunctionUtil.checkNumberParam(functionName, parameters, 1, 3);
       String notes = parameters.get(0).toString();
       Token token = FunctionUtil.getTokenFromParam(resolver, functionName, parameters, 1, 2);
-      MapTool.serverCommand().updateTokenProperty(token, Token.Update.setNotes, notes);
+      MapTool.serverCommand().setTokenNotes(token, notes);
       return token.getNotes();
     }
 
@@ -489,7 +490,7 @@ public class TokenPropertyFunctions extends AbstractFunction {
       Token token = FunctionUtil.getTokenFromParam(resolver, functionName, parameters, 0, 1);
       Zone zone = token.getZoneRenderer().getZone();
       int zOrder = zone.getLargestZOrder() + 1;
-      MapTool.serverCommand().updateTokenProperty(token, Token.Update.setZOrder, zOrder);
+      MapTool.serverCommand().setTokenZOrder(token, zOrder);
       return BigDecimal.valueOf(token.getZOrder());
     }
 
@@ -501,7 +502,7 @@ public class TokenPropertyFunctions extends AbstractFunction {
       Token token = FunctionUtil.getTokenFromParam(resolver, functionName, parameters, 0, 1);
       Zone zone = token.getZoneRenderer().getZone();
       int zOrder = zone.getSmallestZOrder() - 1;
-      MapTool.serverCommand().updateTokenProperty(token, Token.Update.setZOrder, zOrder);
+      MapTool.serverCommand().setTokenZOrder(token, zOrder);
       return BigDecimal.valueOf(token.getZOrder());
     }
 
@@ -614,7 +615,7 @@ public class TokenPropertyFunctions extends AbstractFunction {
       FunctionUtil.checkNumberParam(functionName, parameters, 1, 3);
       BigDecimal facing = getBigDecimalFromParam(functionName, parameters, 0);
       Token token = FunctionUtil.getTokenFromParam(resolver, functionName, parameters, 1, 2);
-      MapTool.serverCommand().updateTokenProperty(token, Token.Update.setFacing, facing.intValue());
+      MapTool.serverCommand().setTokenFacing(token, facing.intValue());
       return "";
     }
 
@@ -624,7 +625,7 @@ public class TokenPropertyFunctions extends AbstractFunction {
     if (functionName.equalsIgnoreCase("removeTokenFacing")) {
       FunctionUtil.checkNumberParam(functionName, parameters, 0, 2);
       Token token = FunctionUtil.getTokenFromParam(resolver, functionName, parameters, 0, 1);
-      MapTool.serverCommand().updateTokenProperty(token, Token.Update.removeFacing);
+      MapTool.serverCommand().clearTokenFacing(token);
       return "";
     }
 
@@ -677,7 +678,7 @@ public class TokenPropertyFunctions extends AbstractFunction {
       // keep the
       // ownership there.
       String myself = MapTool.getPlayer().getName();
-      MapTool.serverCommand().updateTokenProperty(token, Token.Update.clearAllOwners);
+      MapTool.serverCommand().clearTokenOwners(token);
       String s = parameters.get(0).toString();
       if (StringUtil.isEmpty(s)) {
         // Do nothing when trusted, since all ownership should be turned off for an empty string
@@ -686,16 +687,15 @@ public class TokenPropertyFunctions extends AbstractFunction {
         JsonElement json = JSONMacroFunctions.getInstance().asJsonElement(parameters.get(0));
         if (json != null && json.isJsonArray()) {
           for (JsonElement ele : json.getAsJsonArray()) {
-            MapTool.serverCommand()
-                .updateTokenProperty(token, Token.Update.addOwner, ele.getAsString());
+            MapTool.serverCommand().addTokenOwner(token, ele.getAsString());
           }
         } else {
-          MapTool.serverCommand().updateTokenProperty(token, Token.Update.addOwner, s);
+          MapTool.serverCommand().addTokenOwner(token, s);
         }
       }
       if (!trusted) // If not trusted we must have been in the owner list -- keep us there.
       {
-        MapTool.serverCommand().updateTokenProperty(token, Token.Update.addOwner, myself);
+        MapTool.serverCommand().addTokenOwner(token, myself);
       }
       return "";
     }
@@ -712,9 +712,9 @@ public class TokenPropertyFunctions extends AbstractFunction {
       BigDecimal ownedByAll = getBigDecimalFromParam(functionName, parameters, 0);
 
       if (ownedByAll.compareTo(BigDecimal.ZERO) == 0) {
-        MapTool.serverCommand().updateTokenProperty(token, Token.Update.setOwnedByAll, false);
+        MapTool.serverCommand().setTokenOwnedByAll(token, false);
       } else {
-        MapTool.serverCommand().updateTokenProperty(token, Token.Update.setOwnedByAll, true);
+        MapTool.serverCommand().setTokenOwnedByAll(token, true);
       }
       return token.isOwnedByAll() ? BigDecimal.ONE : BigDecimal.ZERO;
     }
@@ -742,7 +742,7 @@ public class TokenPropertyFunctions extends AbstractFunction {
       Token.TokenShape newShape =
           Token.TokenShape.valueOf(
               parameters.get(0).toString().toUpperCase().trim().replace(" ", "_"));
-      MapTool.serverCommand().updateTokenProperty(token, Token.Update.setShape, newShape.name());
+      MapTool.serverCommand().setTokenShape(token, newShape);
       return token.getShape().name();
     }
 
@@ -819,8 +819,7 @@ public class TokenPropertyFunctions extends AbstractFunction {
         newScaleX = oldWidth / token.getWidth();
         newScaleY = magnitude / token.getHeight();
       }
-      MapTool.serverCommand()
-          .updateTokenProperty(token, Token.Update.setScaleXY, newScaleX, newScaleY);
+      MapTool.serverCommand().setTokenScaleXY(token, newScaleX, newScaleY);
       return magnitude;
     }
 
@@ -833,7 +832,7 @@ public class TokenPropertyFunctions extends AbstractFunction {
       FunctionUtil.checkNumberParam(functionName, parameters, 1, 3);
       Token token = FunctionUtil.getTokenFromParam(resolver, functionName, parameters, 1, 2);
       Boolean toGrid = FunctionUtil.getBooleanValue(parameters.get(0));
-      MapTool.serverCommand().updateTokenProperty(token, Token.Update.setSnapToGrid, toGrid);
+      MapTool.serverCommand().setTokenSnapToGrid(token, toGrid);
       return token.isSnapToGrid() ? BigDecimal.ONE : BigDecimal.ZERO;
     }
 
@@ -845,7 +844,7 @@ public class TokenPropertyFunctions extends AbstractFunction {
     if (functionName.equalsIgnoreCase("flipTokenX")) {
       FunctionUtil.checkNumberParam(functionName, parameters, 0, 2);
       Token token = FunctionUtil.getTokenFromParam(resolver, functionName, parameters, 0, 1);
-      MapTool.serverCommand().updateTokenProperty(token, Token.Update.flipX);
+      MapTool.serverCommand().setTokenFlippedX(token, !token.isFlippedX());
       return token.isFlippedX() ? BigDecimal.ONE : BigDecimal.ZERO;
     }
 
@@ -857,7 +856,7 @@ public class TokenPropertyFunctions extends AbstractFunction {
     if (functionName.equalsIgnoreCase("flipTokenY")) {
       FunctionUtil.checkNumberParam(functionName, parameters, 0, 2);
       Token token = FunctionUtil.getTokenFromParam(resolver, functionName, parameters, 0, 1);
-      MapTool.serverCommand().updateTokenProperty(token, Token.Update.flipY);
+      MapTool.serverCommand().setTokenFlippedY(token, !token.isFlippedY());
       return token.isFlippedY() ? BigDecimal.ONE : BigDecimal.ZERO;
     }
 
@@ -869,7 +868,7 @@ public class TokenPropertyFunctions extends AbstractFunction {
     if (functionName.equalsIgnoreCase("flipTokenIso")) {
       FunctionUtil.checkNumberParam(functionName, parameters, 0, 2);
       Token token = FunctionUtil.getTokenFromParam(resolver, functionName, parameters, 0, 1);
-      MapTool.serverCommand().updateTokenProperty(token, Token.Update.flipIso);
+      MapTool.serverCommand().setTokenFlippedIso(token, !token.getIsFlippedIso());
       return token.getIsFlippedIso() ? BigDecimal.ONE : BigDecimal.ZERO;
     }
 
@@ -926,8 +925,7 @@ public class TokenPropertyFunctions extends AbstractFunction {
         yOffset = token.getAnchorY();
       }
 
-      MapTool.serverCommand()
-          .updateTokenProperty(token, Token.Update.setLayout, scale, xOffset, yOffset);
+      MapTool.serverCommand().setTokenLayout(token, scale, xOffset, yOffset);
       return "";
     }
 
@@ -1009,41 +1007,37 @@ public class TokenPropertyFunctions extends AbstractFunction {
   /**
    * Gets the size of the token.
    *
+   * @param zone The zone the token belongs to.
    * @param token The token to get the size of.
    * @return the size of the token.
    */
-  private String getSize(Token token) {
-    Grid grid = token.getZoneRenderer().getZone().getGrid();
-    if (token.isSnapToScale()) {
-      for (TokenFootprint footprint : grid.getFootprints()) {
-        if (token.getFootprint(grid) == footprint) {
-          return footprint.getName();
-        }
-      }
-    }
-    return "";
+  private String getSize(Zone zone, Token token) {
+    GridType gridType = zone.getGrid().getType();
+    return token.isSnapToScale()
+        ? gridType.getFootprints().get(token.getFootprintId(gridType)).getName()
+        : "";
   }
 
   /**
    * Sets the size of the token.
    *
+   * @param zone The zone the token belongs to.
    * @param token The token to set the size of.
    * @param size The size to set the token to.
    * @return The new size of the token.
    * @throws ParserException if the size specified is an invalid size.
    */
-  private String setSize(Token token, String size) throws ParserException {
+  private String setSize(Zone zone, Token token, String size) throws ParserException {
     if (size.equalsIgnoreCase("native") || size.equalsIgnoreCase("free")) {
-      MapTool.serverCommand().updateTokenProperty(token, Token.Update.setSnapToScale, false);
-      return getSize(token);
+      MapTool.serverCommand().setTokenSnapToScale(token, false);
+      return "";
     }
-    Grid grid = token.getZoneRenderer().getZone().getGrid();
-    for (TokenFootprint footprint : grid.getFootprints()) {
-      if (footprint.getName().equalsIgnoreCase(size)) {
-        MapTool.serverCommand()
-            .updateTokenProperty(token, Token.Update.setFootprint, grid, footprint);
-        return getSize(token);
-      }
+
+    GridType gridType = zone.getGrid().getType();
+    var entry = gridType.getFootprints().getEntryByName(size);
+    if (entry.isPresent()) {
+      MapTool.serverCommand().setTokenFootprint(zone, token, gridType, entry.get().getKey());
+      return entry.get().getValue().getName();
     }
     throw new ParserException(
         I18N.getText("macro.function.tokenProperty.invalidSize", "setSize", size));
@@ -1052,12 +1046,13 @@ public class TokenPropertyFunctions extends AbstractFunction {
   /**
    * Resets the size of the token.
    *
+   * @param zone The zone the token belongs to.
    * @param token The token to reset the size of.
    */
-  private void resetSize(Token token) {
-    Grid grid = token.getZoneRenderer().getZone().getGrid();
-    TokenFootprint footprint = grid.getDefaultFootprint();
-    MapTool.serverCommand().updateTokenProperty(token, Token.Update.setFootprint, grid, footprint);
+  private void resetSize(Zone zone, Token token) {
+    GridType gridType = zone.getGrid().getType();
+    GUID footprintId = gridType.getFootprints().getDefaultId();
+    MapTool.serverCommand().setTokenFootprint(zone, token, gridType, footprintId);
   }
 
   /**
@@ -1096,10 +1091,9 @@ public class TokenPropertyFunctions extends AbstractFunction {
 
     if (forceShape) {
       final var shape = token.guessAndSetShape();
-      MapTool.serverCommand()
-          .updateTokenProperty(token, Token.Update.setLayerShape, layer.name(), shape.name());
+      MapTool.serverCommand().setTokenLayerShape(token, layer, shape);
     } else {
-      MapTool.serverCommand().updateTokenProperty(token, Token.Update.setLayer, layer.name());
+      MapTool.serverCommand().setTokenLayer(token, layer);
     }
 
     return layer.name();

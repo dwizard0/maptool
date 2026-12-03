@@ -14,6 +14,7 @@
  */
 package net.rptools.maptool.client;
 
+import java.awt.Dimension;
 import java.awt.EventQueue;
 import java.awt.Point;
 import java.awt.geom.Area;
@@ -54,6 +55,7 @@ import net.rptools.maptool.model.Pointer;
 import net.rptools.maptool.model.TextMessage;
 import net.rptools.maptool.model.Token;
 import net.rptools.maptool.model.Zone;
+import net.rptools.maptool.model.Zone.ShowCoordinates;
 import net.rptools.maptool.model.Zone.VisionType;
 import net.rptools.maptool.model.ZonePoint;
 import net.rptools.maptool.model.drawing.Drawable;
@@ -176,6 +178,7 @@ public class ClientMessageHandler implements MessageHandler {
         case UPDATE_WALL_DATA_MSG -> handle(msg.getUpdateWallDataMsg());
         case UPDATE_LOOKUP_TABLE_MSG -> handle(msg.getUpdateLookupTableMsg());
         case DELETE_LOOKUP_TABLE_MSG -> handle(msg.getDeleteLookupTableMsg());
+        case SET_SHOW_COORDINATES_MSG -> handle(msg.getSetShowCoordinatesMsg());
         default -> log.warn(msgType + "not handled.");
       }
       log.debug(id + " handled: " + msgType);
@@ -406,17 +409,25 @@ public class ClientMessageHandler implements MessageHandler {
         });
   }
 
-  private void handle(UpdateTokenPropertyMsg msg) {
+  private void handle(UpdateTokenMsg msg) {
     EventQueue.invokeLater(
         () -> {
-          var zoneGUID = GUID.valueOf(msg.getZoneGuid());
+          var zoneGUID = GUID.fromDto(msg.getZoneGuid());
+          var tokenGUID = GUID.fromDto(msg.getTokenGuid());
+
           var zone = client.getCampaign().getZone(zoneGUID);
-          var tokenGUID = GUID.valueOf(msg.getTokenGuid());
-          var token = zone.getToken(tokenGUID);
-          if (token != null) {
-            Token.Update update = Token.Update.valueOf(msg.getProperty().name());
-            token.updateProperty(zone, update, msg.getValuesList());
+          if (zone == null) {
+            // Nothing to apply it to.
+            return;
           }
+
+          var token = zone.getToken(tokenGUID);
+          if (token == null) {
+            // Nothing to apply it to.
+            return;
+          }
+
+          token.updateProperties(zone, msg.getUpdateList());
         });
   }
 
@@ -921,16 +932,11 @@ public class ClientMessageHandler implements MessageHandler {
           if (renderer == null) {
             return;
           }
-          if (AppPreferences.fitGmView.get()) {
-            renderer.enforceView(x, y, scale, gmWidth, gmHeight);
-          } else {
-            var viewModel = renderer.getViewModel();
-            viewModel.setZoneScale(
-                viewModel
-                    .getZoneScale()
-                    .withCenteredScale(scale, renderer.getSize())
-                    .centeredOn(x, y, renderer.getSize()));
-          }
+          renderer.enforceView(
+              x,
+              y,
+              scale,
+              AppPreferences.fitGmView.get() ? new Dimension(gmWidth, gmHeight) : null);
         });
   }
 
@@ -1116,6 +1122,21 @@ public class ClientMessageHandler implements MessageHandler {
         () -> {
           client.getCampaign().getLookupTableMap().remove(msg.getTableName());
           MapTool.getFrame().getLookupTablePanel().refreshStructure();
+        });
+  }
+
+  private void handle(SetShowCoordinatesMsg msg) {
+    EventQueue.invokeLater(
+        () -> {
+          var zoneGUID = GUID.valueOf(msg.getZoneGuid());
+          ShowCoordinates showCoordinates =
+              ShowCoordinates.valueOf(msg.getShowCoordinates().name());
+          var zone = client.getCampaign().getZone(zoneGUID);
+          if (zone != null) {
+            zone.setShowCoordinates(showCoordinates);
+            MapTool.getFrame().getCoordinateStatusBar().reset();
+            MapTool.getFrame().refresh();
+          }
         });
   }
 }

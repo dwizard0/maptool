@@ -18,6 +18,7 @@ import java.net.URL;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -90,7 +91,7 @@ public class LibraryManager {
    * @return {@code true} if the name starts with a reserved prefix.
    */
   public boolean usesReservedPrefix(String name) {
-    String lowerName = name.toLowerCase();
+    String lowerName = name.toLowerCase(Locale.ROOT);
     return RESERVED_PREFIXES.stream().anyMatch(lowerName::startsWith);
   }
 
@@ -101,7 +102,7 @@ public class LibraryManager {
    * @return {@code true} if the name is reserved.
    */
   public boolean usesReservedName(String name) {
-    String lowerName = name.toLowerCase();
+    String lowerName = name.toLowerCase(Locale.ROOT);
     return RESERVED_NAMES.stream().anyMatch(lowerName::equals);
   }
 
@@ -113,7 +114,7 @@ public class LibraryManager {
    *     a reserved prefix.
    */
   public String getReservedPrefix(String name) {
-    String lowerName = name.toLowerCase();
+    String lowerName = name.toLowerCase(Locale.ROOT);
     return RESERVED_PREFIXES.stream().filter(lowerName::startsWith).findFirst().orElse("");
   }
 
@@ -162,14 +163,11 @@ public class LibraryManager {
   }
 
   /**
-   * Whether this client is responsible for telling the server about add-on library changes.
+   * Whether add-on library changes made in this client are sent to the server.
    *
-   * <p>Historically this was {@code MapTool.isHostingServer()}, which assumes the GM hosts the game
-   * in their own client. A GM connected to a dedicated server does not host anything, so add-ons
-   * they imported stayed in their own client: the server never learned about them, could not hand
-   * them to other players, and saved campaigns without them.
-   *
-   * <p>A player is never responsible, and a personal server has nobody to tell.
+   * <p>They are when this client hosts the game, and when it is a GM connected to someone else's
+   * server: either way the other players and the server's campaign need the change. A player cannot
+   * change the campaign's add-ons, and a personal server has nobody to tell.
    *
    * @return true if add-on changes made here should be sent to the server
    */
@@ -186,12 +184,12 @@ public class LibraryManager {
   }
 
   /**
-   * Tell the server about an add-on library added here.
+   * Tells the server about an add-on library added here.
    *
-   * <p>The message names the library by its asset key only. A GM who hosts the game shares the
-   * asset manager with the server, so that is enough there. Any other server has never seen the
-   * library file and has no way to ask this client for it, so it could not register the library or
-   * hand it to other players: send the file first, as {@code setBoard} does for a board image.
+   * <p>The message names the library by its asset key only. A client that hosts the game shares the
+   * asset manager with the server, so that is enough there. Any other server may never have seen
+   * the library file, so it is sent first, as {@code setBoard} sends a board image. Without the
+   * file the library is not announced at all: the other clients could not load it.
    *
    * @param addOn the library to publish
    */
@@ -199,11 +197,13 @@ public class LibraryManager {
       throws ExecutionException, InterruptedException {
     if (!MapTool.isHostingServer()) {
       Asset asset = AssetManager.getAsset(addOn.getAssetKey());
-      if (asset != null) {
-        MapTool.serverCommand().putAsset(asset);
-      } else {
-        log.warn("Add-on library {} has no asset here to send to the server", addOn.getAssetKey());
+      if (asset == null) {
+        log.warn(
+            "Add-on library {} has no asset here, so it is not sent to the server",
+            addOn.getAssetKey());
+        return;
       }
+      MapTool.serverCommand().putAsset(asset);
     }
     MapTool.serverCommand().addAddOnLibrary(List.of(new TransferableAddOnLibrary(addOn)));
   }
@@ -239,10 +239,11 @@ public class LibraryManager {
   }
 
   /**
-   * De-registers one add-on library here only, without telling the server.
+   * Deregisters one add-on library in this client only, without telling the server.
+   *
+   * <p>Use this when applying a removal the server has sent: it has already happened elsewhere.
    *
    * @param namespace the namespace to deregister.
-   * @see #deregisterAddOnLibrariesLocally()
    */
   public void deregisterAddOnLibraryLocally(String namespace) {
     addOnLibraryManager.deregisterLibrary(namespace);
@@ -269,12 +270,11 @@ public class LibraryManager {
   }
 
   /**
-   * Replaces an add-on library here only, without telling the server.
+   * Registers an add-on library in this client only, replacing any existing one, without telling
+   * the server.
    *
-   * <p>Use this when applying a library the server or another client has already added: handlers
-   * and the handshake all arrive here holding a library that is already known elsewhere, and
-   * publishing it again would send it straight back where it came from. {@link
-   * #reregisterAddOnLibrary(AddOnLibrary)} is the one to use when this client is the one adding it.
+   * <p>Use this when applying a library the server has sent, from a message or while connecting:
+   * publishing it again would send it straight back where it came from.
    *
    * @param addOnLibrary the add-on library to register.
    * @return false if the library could not be registered.
@@ -386,13 +386,11 @@ public class LibraryManager {
   }
 
   /**
-   * De-registers all libraries from the library manager, without telling the server.
+   * Deregisters all libraries in this client, without telling the server.
    *
-   * <p>This is local housekeeping rather than a change to the game: it runs when a client is
-   * tearing down the campaign it holds, which happens while joining a server and again while
-   * disconnecting from one. Publishing it would ask the server to throw away the libraries the
-   * campaign owns, which on disconnect nothing would put back. Deliberate removals go through
-   * {@link #deregisterAddOnLibraries()} or {@link #deregisterAddOnLibrary(String)} instead.
+   * <p>This runs when a client lets go of the campaign it holds, which happens while joining a
+   * server and again while leaving one. It is not a change to the game, so the server is not told:
+   * on leaving, that would remove the campaign's add-ons from the server for everyone.
    */
   public void deregisterAllLibraries() {
     deregisterAddOnLibrariesLocally();
@@ -400,17 +398,15 @@ public class LibraryManager {
   }
 
   /**
-   * De-registers all the add-on libraries here only, without telling the server.
+   * Deregisters all the add-on libraries in this client only, without telling the server.
    *
-   * <p>Use this when applying a change the server has already made, or when discarding a campaign
-   * this client is no longer using. {@link #deregisterAddOnLibraries()} is the one to use when the
-   * removal is something this client is asking for.
+   * @see #deregisterAddOnLibraries()
    */
   public void deregisterAddOnLibrariesLocally() {
     addOnLibraryManager.removeAllLibraries();
   }
 
-  /** de-registers all the add-on in libraries, and tells the server. */
+  /** Deregisters all the add-on libraries, and tells the server. */
   public void deregisterAddOnLibraries() {
     deregisterAddOnLibrariesLocally();
     if (publishesAddOnChanges()) {

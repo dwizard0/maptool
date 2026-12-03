@@ -35,7 +35,6 @@ import net.rptools.clientserver.simple.server.Server;
 import net.rptools.clientserver.simple.server.ServerObserver;
 import net.rptools.clientserver.simple.server.SocketServer;
 import net.rptools.clientserver.simple.server.WebRTCServer;
-import net.rptools.lib.ModelThread;
 import net.rptools.maptool.client.AppConstants;
 import net.rptools.maptool.client.MapTool;
 import net.rptools.maptool.client.MapToolRegistry;
@@ -44,6 +43,7 @@ import net.rptools.maptool.common.MapToolConstants;
 import net.rptools.maptool.language.I18N;
 import net.rptools.maptool.model.Campaign;
 import net.rptools.maptool.model.GUID;
+import net.rptools.maptool.model.ModelThread;
 import net.rptools.maptool.model.TextMessage;
 import net.rptools.maptool.model.player.Player;
 import net.rptools.maptool.model.player.ServerSidePlayerDatabase;
@@ -249,8 +249,8 @@ public class MapToolServer {
             try {
               addRemoteConnection(conn, player);
             } catch (RuntimeException e) {
-              // Thrown here, the exception would only complete the handshake's next stage, which
-              // nothing reads: the player would be connected but never sent the campaign, and
+              // An exception thrown here would only complete the future returned by whenComplete,
+              // which nothing reads: the player would stay connected without the campaign, and
               // nothing would be logged.
               log.error("Could not add {} to the session", player.getName(), e);
               releaseClientConnection(conn);

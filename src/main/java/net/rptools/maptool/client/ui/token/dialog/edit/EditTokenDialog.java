@@ -34,7 +34,9 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.*;
+import java.util.Locale;
 import java.util.stream.Collectors;
+import javax.annotation.Nullable;
 import javax.swing.*;
 import javax.swing.event.ChangeEvent;
 import javax.swing.event.ChangeListener;
@@ -88,10 +90,6 @@ import org.fife.ui.rtextarea.SearchEngine;
 
 /** This dialog is used to display all the token states and notes to the user. */
 public class EditTokenDialog extends AbeillePanel<Token> {
-
-  /** The size used to constrain the icon. */
-  public static final int SIZE = 64;
-
   private static final Logger log = LogManager.getLogger();
   private static final long serialVersionUID = 1295729281890170792L;
   private static final ImageIcon REFRESH_ICON_ON =
@@ -209,7 +207,6 @@ public class EditTokenDialog extends AbeillePanel<Token> {
               }
               unbind();
             });
-    getTokenLayoutPanel().reset(token);
     getFlippedX()
         .addChangeListener(
             e ->
@@ -231,6 +228,7 @@ public class EditTokenDialog extends AbeillePanel<Token> {
 
     getTokenTopologyPanel().reset(token);
     bind(token);
+    getTokenLayoutPanel().reset(token);
 
     getRootPane().setDefaultButton((JButton) dialogFactory.getDialog().getOKButton());
     setGmNotesEnabled(MapTool.getPlayer().isGM());
@@ -258,7 +256,7 @@ public class EditTokenDialog extends AbeillePanel<Token> {
   }
 
   private void validateLibTokenURIAccess(String name) {
-    if (!name.toLowerCase().startsWith("lib:")) {
+    if (!name.toLowerCase(Locale.ROOT).startsWith("lib:")) {
       getLibTokenURIErrorLabel()
           .setText(I18N.getText("EditTokenDialog.libTokenURI.error.notLibToken", name));
       getAllowURLAccess().setEnabled(false);
@@ -347,7 +345,7 @@ public class EditTokenDialog extends AbeillePanel<Token> {
 
     /* OTHER */
     getShapeCombo().setSelectedItem(token.getShape());
-    setSizeCombo(token);
+    fillSizeCombo(token);
     getSnapToGrid().setSelected(token.isSnapToGrid());
     getFlippedIso().setSelected(token.getIsFlippedIso());
     getFlippedX().setSelected(token.isFlippedX());
@@ -666,25 +664,37 @@ public class EditTokenDialog extends AbeillePanel<Token> {
     getImageTableCombo().setModel(model);
   }
 
-  public JComboBox getSizeCombo() {
-    return (JComboBox) getComponent("size");
+  private JComboBox<FootprintRecord> getSizeCombo() {
+    return (JComboBox<FootprintRecord>) getComponent("size");
   }
 
-  public void setSizeCombo(Token token) {
-    JComboBox size = getSizeCombo();
-    Grid grid = MapTool.getFrame().getCurrentZoneRenderer().getZone().getGrid();
-    DefaultComboBoxModel model = new DefaultComboBoxModel(grid.getFootprints().toArray());
-    model.insertElementAt(
-        !token.getLayer().isStampLayer()
-            ? I18N.getString("token.popup.menu.size.native")
-            : I18N.getString("token.popup.menu.size.free"),
-        0);
-    size.setModel(model);
-    if (token.isSnapToScale()) {
-      size.setSelectedItem(token.getFootprint(grid));
-    } else {
-      size.setSelectedIndex(0);
+  private void fillSizeCombo(Token token) {
+    GridType gridType = MapTool.getFrame().getCurrentZoneRenderer().getZone().getGrid().getType();
+    GUID footprintId = token.getFootprintId(gridType);
+
+    int selectedIndex = 0;
+    var model = new DefaultComboBoxModel<FootprintRecord>();
+    model.addElement(
+        new FootprintRecord(
+            null,
+            token.getLayer().isStampLayer()
+                ? I18N.getString("token.popup.menu.size.free")
+                : I18N.getString("token.popup.menu.size.native"),
+            null));
+
+    for (var entry : gridType.getFootprints()) {
+      GUID id = entry.getKey();
+      TokenFootprint footprint = entry.getValue();
+
+      model.addElement(new FootprintRecord(id, footprint.getLocalizedName(), footprint));
+      if (token.isSnapToScale() && id.equals(footprintId)) {
+        selectedIndex = model.getSize() - 1;
+      }
     }
+
+    JComboBox<FootprintRecord> sizeCombo = getSizeCombo();
+    sizeCombo.setModel(model);
+    sizeCombo.setSelectedIndex(selectedIndex);
   }
 
   public JComboBox getPropertyTypeCombo() {
@@ -785,11 +795,15 @@ public class EditTokenDialog extends AbeillePanel<Token> {
     token.setNotesType(getPlayerNotesEditor().getTextType());
 
     /* SIZE */
-    token.setSnapToScale(getSizeCombo().getSelectedIndex() != 0);
-    if (getSizeCombo().getSelectedIndex() > 0) {
-      Grid grid = MapTool.getFrame().getCurrentZoneRenderer().getZone().getGrid();
-      token.setFootprint(grid, (TokenFootprint) getSizeCombo().getSelectedItem());
+    var selected = getSizeCombo().getItemAt(getSizeCombo().getSelectedIndex());
+    if (selected.id() == null) {
+      token.setSnapToScale(false);
+    } else {
+      token.setSnapToScale(true);
+      token.setFootprintId(
+          MapTool.getFrame().getCurrentZoneRenderer().getZone().getGrid().getType(), selected.id());
     }
+
     /* Other */
     token.setPropertyType((String) getPropertyTypeCombo().getSelectedItem());
     token.setSightType((String) getSightTypeCombo().getSelectedItem());
@@ -906,7 +920,7 @@ public class EditTokenDialog extends AbeillePanel<Token> {
     /* IMAGE */
     if (!token.getImageAssetId().equals(getTokenIconPanel().getImageId())) {
       MapToolUtil.uploadAsset(AssetManager.getAsset(getTokenIconPanel().getImageId()));
-      token.setImageAsset(null, getTokenIconPanel().getImageId()); // Default image for now
+      token.setImageAsset(getTokenIconPanel().getImageId()); // Default image for now
     }
     /* PORTRAIT */
     if (getPortraitPanel().getImageId() != null) {
@@ -1743,6 +1757,14 @@ public class EditTokenDialog extends AbeillePanel<Token> {
 
           SearchEngine.find(textStatblockRSyntaxTextArea, context).wasFound();
         });
+  }
+
+  public record FootprintRecord(
+      @Nullable GUID id, String displayName, @Nullable TokenFootprint footprint) {
+    @Override
+    public String toString() {
+      return displayName;
+    }
   }
 
   private static class SpeechTableModel extends KeyValueTableModel {

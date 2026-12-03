@@ -30,7 +30,6 @@ import net.rptools.maptool.model.CellPoint;
 import net.rptools.maptool.model.GUID;
 import net.rptools.maptool.model.Grid;
 import net.rptools.maptool.model.Token;
-import net.rptools.maptool.model.TokenFootprint;
 import net.rptools.maptool.model.Zone;
 import net.rptools.maptool.model.ZonePoint;
 import net.rptools.maptool.util.AssetResolver;
@@ -383,13 +382,14 @@ public class TokenCopyDeleteFunctions extends AbstractFunction {
       if (size.equalsIgnoreCase("native") || size.equalsIgnoreCase("free")) {
         token.setSnapToScale(false);
       } else {
-        for (TokenFootprint footprint : grid.getFootprints()) {
-          if (footprint.getName().equalsIgnoreCase(size)) {
-            token.setFootprint(grid, footprint);
-            token.setSnapToScale(true);
-            break;
-          }
-        }
+        grid.getType()
+            .getFootprints()
+            .getEntryByName(size)
+            .ifPresent(
+                entry -> {
+                  token.setFootprintId(grid.getType(), entry.getKey());
+                  token.setSnapToScale(true);
+                });
       }
     }
 
@@ -406,7 +406,7 @@ public class TokenCopyDeleteFunctions extends AbstractFunction {
     // tokenImage
     if (newVals.has("tokenImage")) {
       MD5Key md5key = TokenImage.getMD5Key(newVals.get("tokenImage").getAsString(), COPY_FUNC);
-      token.setImageAsset(null, md5key);
+      token.setImageAsset(md5key);
     }
     // handoutImage
     if (newVals.has("tokenHandout")) {

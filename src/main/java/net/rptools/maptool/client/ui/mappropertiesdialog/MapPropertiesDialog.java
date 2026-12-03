@@ -41,8 +41,8 @@ import net.rptools.maptool.language.I18N;
 import net.rptools.maptool.model.Asset;
 import net.rptools.maptool.model.AssetManager;
 import net.rptools.maptool.model.Grid;
-import net.rptools.maptool.model.Grid.GridType;
 import net.rptools.maptool.model.GridFactory;
+import net.rptools.maptool.model.GridType;
 import net.rptools.maptool.model.GridlessGrid;
 import net.rptools.maptool.model.HexGridHorizontal;
 import net.rptools.maptool.model.HexGridVertical;
@@ -158,6 +158,7 @@ public class MapPropertiesDialog extends JDialog {
     initVisionTypeCombo();
     initLightingStyleCombo();
     initAStarRoundingOptionsComboBox();
+    initShowCoordinatesComboBox();
 
     initIsometricRadio();
     initHexHoriRadio();
@@ -279,6 +280,10 @@ public class MapPropertiesDialog extends JDialog {
     return formPanel.getComboBox("aStarRoundingOptionsComboBox");
   }
 
+  public JComboBox getShowCoordinatesComboBox() {
+    return formPanel.getComboBox("showCoordinatesComboBox");
+  }
+
   public void setZone(Zone zone) {
     this.zone = zone;
     copyZoneToUI();
@@ -301,6 +306,7 @@ public class MapPropertiesDialog extends JDialog {
     getVisionTypeCombo().setSelectedItem(zone.getVisionType());
     getLightingStyleCombo().setSelectedItem(zone.getLightingStyle());
     getAStarRoundingOptionsComboBox().setSelectedItem(zone.getAStarRounding());
+    getShowCoordinatesComboBox().setSelectedItem(zone.getShowCoordinates());
     getIsLandingMapCheckBox().setSelected(zone.getId().equals(campaign.getLandingMapId()));
 
     gridOffsetX = zone.getGrid().getOffsetX();
@@ -325,14 +331,15 @@ public class MapPropertiesDialog extends JDialog {
     zone.setLightingStyle((Zone.LightingStyle) getLightingStyleCombo().getSelectedItem());
     zone.setAStarRounding(
         (Zone.AStarRoundingOptions) getAStarRoundingOptionsComboBox().getSelectedItem());
+    zone.setShowCoordinates((Zone.ShowCoordinates) getShowCoordinatesComboBox().getSelectedItem());
 
     zone.setFogPaint(fogPaint);
     zone.setBackgroundPaint(backgroundPaint);
     zone.setMapAssetId(mapAsset != null ? mapAsset.getMD5Key() : null);
 
-    // Go through the server rather than setting this on the campaign directly: it updates this
-    // client as well, and without it the change would never reach a dedicated server. The zone
-    // need not exist on the server yet, as a landing map id is resolved at lookup time.
+    // The server command sets the landing map on this client's campaign and tells the server,
+    // which holds its own copy of the campaign. A new map need not have reached the server yet:
+    // the server stores the ID as given.
     var campaign = MapTool.getClient().getCampaign();
     if (getIsLandingMapCheckBox().isSelected()) {
       MapTool.serverCommand().setLandingMap(zone.getId());
@@ -553,6 +560,15 @@ public class MapPropertiesDialog extends JDialog {
   private void initAStarRoundingOptionsComboBox() {
     getAStarRoundingOptionsComboBox()
         .setModel(new DefaultComboBoxModel<>(Zone.AStarRoundingOptions.values()));
+  }
+
+  private void initShowCoordinatesComboBox() {
+    DefaultComboBoxModel<Zone.ShowCoordinates> model = new DefaultComboBoxModel<>();
+    for (Zone.ShowCoordinates sc : Zone.ShowCoordinates.values()) {
+      model.addElement(sc);
+    }
+    model.setSelectedItem(AppPreferences.defaultShowCoordinates.get());
+    getShowCoordinatesComboBox().setModel(model);
   }
 
   private void initLightingStyleCombo() {

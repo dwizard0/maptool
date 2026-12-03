@@ -51,8 +51,8 @@ import net.rptools.maptool.model.Asset;
 import net.rptools.maptool.model.Campaign;
 import net.rptools.maptool.model.CampaignProperties;
 import net.rptools.maptool.model.GUID;
-import net.rptools.maptool.model.Grid;
 import net.rptools.maptool.model.GridFactory;
+import net.rptools.maptool.model.GridType;
 import net.rptools.maptool.model.MacroButtonProperties;
 import net.rptools.maptool.model.ShapeType;
 import net.rptools.maptool.model.SightType;
@@ -403,7 +403,7 @@ class HeadlessServerEndToEndTest {
     campaign.setName("E2E Loaded Campaign");
     Zone map = new Zone();
     map.setName(LOADED_MAP);
-    map.setGrid(GridFactory.createGrid(Grid.GridType.Square));
+    map.setGrid(GridFactory.createGrid(GridType.Square));
     map.setBackgroundPaint(new DrawableColorPaint(Color.DARK_GRAY));
     map.setFogPaint(new DrawableColorPaint(Color.BLACK));
     Token hero = new Token(HERO_NAME, image.getMD5Key());

@@ -26,6 +26,7 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.math.BigDecimal;
 import java.util.*;
+import java.util.Locale;
 import javax.annotation.Nonnull;
 import javax.swing.JOptionPane;
 import net.rptools.CaseInsensitiveHashMap;
@@ -429,15 +430,14 @@ public class MapToolVariableResolver implements VariableResolver {
   protected void updateTokenProperty(Token token, String varname, String value) {
     // this logic allows unit tests to execute MT script that changes token properties
     // there should be no other context where we have no server of any kind
-    MapTool.serverCommand()
-        .updateTokenProperty(tokenInContext, Token.Update.setProperty, varname, value);
+    MapTool.serverCommand().setTokenProperty(tokenInContext, varname, value);
   }
 
   @Override
   public void setVariable(String varname, VariableModifiers modifiers, Object value)
       throws ParserException {
 
-    if (CONSTANTS.containsKey(varname.toLowerCase())
+    if (CONSTANTS.containsKey(varname.toLowerCase(Locale.ROOT))
         && variables.containsKey(varname)) { // allow to be set first time
       throw new ParserException(I18N.getText("lineParser.cantAssignToConstant", varname));
     }

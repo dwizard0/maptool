@@ -24,21 +24,23 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
-import javax.script.ScriptException;
+import javax.swing.SwingUtilities;
 import net.rptools.lib.MD5Key;
-import net.rptools.lib.ModelThread;
 import net.rptools.maptool.client.MapTool;
 import net.rptools.maptool.client.MapToolMacroContext;
 import net.rptools.maptool.client.MapToolVariableResolver;
 import net.rptools.maptool.client.macro.MacroManager;
 import net.rptools.maptool.client.macro.MacroManager.MacroDetails;
 import net.rptools.maptool.client.script.javascript.JSScriptEngine;
+import net.rptools.maptool.client.script.javascript.JSScriptEngine.ContextType;
+import net.rptools.maptool.client.script.javascript.JSScriptEngine.JSContext;
 import net.rptools.maptool.language.I18N;
 import net.rptools.maptool.model.Asset;
 import net.rptools.maptool.model.Asset.Type;
@@ -402,7 +404,7 @@ public class AddOnLibrary implements Library {
   @Override
   public CompletableFuture<LibraryData> getLibraryData() {
     return CompletableFuture.completedFuture(
-        new AddOnLibraryData(this, this.namespace.toLowerCase()));
+        new AddOnLibraryData(this, this.namespace.toLowerCase(Locale.ROOT)));
   }
 
   @Override
@@ -463,9 +465,9 @@ public class AddOnLibrary implements Library {
   @Override
   public void cleanup() {
     // Remove any existing JavaScript context if it exists
-    if (JSScriptEngine.hasAddOnContext(jsContextName)) {
-      JSScriptEngine.removeAddOnContext(jsContextName);
-    }
+    JSScriptEngine.getInstance()
+        .getContext(jsContextName, ContextType.AddOn)
+        .ifPresent(JSContext::remove);
   }
 
   @Override
@@ -606,54 +608,61 @@ public class AddOnLibrary implements Library {
   /** Run first time initialization of the add-on library. */
   void initialize() {
     registerSheets();
-    getLibraryData()
-        .thenAccept(
-            d -> {
-              var data = (AddOnLibraryData) d;
-              data.initialize()
-                  .thenRun(
-                      () -> {
-                        data.needsInitialization()
-                            .thenAccept(
-                                needInit -> {
-                                  // First remove any existing JavaScript context if it exists
-                                  if (JSScriptEngine.hasAddOnContext(jsContextName)) {
-                                    JSScriptEngine.removeAddOnContext(jsContextName);
-                                  }
-                                  // Then create a new JavaScript context for the add-on library
-                                  JSScriptEngine.registerAddOnContext(jsContextName);
-                                  if (MapTool.isHeadless()) {
-                                    // A dedicated server holds the add-on so it can hand it to
-                                    // clients and save it with the campaign, but it is not a
-                                    // participant: its lifecycle events would run macros that
-                                    // expect a chat panel and a player. The needs-initialization
-                                    // flag is deliberately left alone so that the first real
-                                    // client still runs first-time setup.
-                                    logger.info(
-                                        "Headless: not running add-on lifecycle events for {}",
-                                        namespace);
-                                    return;
-                                  }
-                                  if (needInit) {
-                                    if (jsEventNameMap.containsKey(FIRST_INIT_EVENT)) {
-                                      runJS(jsEventNameMap.get(FIRST_INIT_EVENT));
-                                    }
-                                    if (mtScriptEventNameMap.containsKey(FIRST_INIT_EVENT)) {
-                                      callMTSFunction(mtScriptEventNameMap.get(FIRST_INIT_EVENT))
-                                          .join();
-                                    }
-                                    data.setNeedsToBeInitialized(false).join();
-                                  }
-                                  if (jsEventNameMap.containsKey(INIT_EVENT)) {
-                                    runJS(jsEventNameMap.get(INIT_EVENT));
-                                  }
-                                  if (mtScriptEventNameMap.containsKey(INIT_EVENT)) {
-                                    callMTSFunction(mtScriptEventNameMap.get(INIT_EVENT)).join();
-                                  }
-                                });
-                      });
-            })
-        .join();
+    getLibraryData().thenAccept(d -> initializeLibrary((AddOnLibraryData) d)).join();
+  }
+
+  /**
+   * Runs the add-on's initialization events. The resulting chain is not waited for, so a failing
+   * event does not stop {@link #initialize()} from returning.
+   *
+   * @param data the add-on's library data.
+   */
+  private void initializeLibrary(AddOnLibraryData data) {
+    data.initialize()
+        .thenCompose(ignored -> data.needsInitialization())
+        .thenCompose(needInit -> runInitEvents(data, needInit));
+  }
+
+  /**
+   * Builds the chain of initialization events. Each step is composed rather than joined so no
+   * common-pool thread blocks waiting on another.
+   *
+   * @param data the add-on's library data.
+   * @param needInit whether the first-time initialization events should run.
+   * @return a future that completes when the events have run.
+   */
+  private CompletableFuture<Void> runInitEvents(AddOnLibraryData data, boolean needInit) {
+    var jsEngine = JSScriptEngine.getInstance();
+    jsEngine.putContext(jsContextName, ContextType.AddOn, true);
+
+    if (MapTool.isHeadless()) {
+      // A dedicated server holds the add-on so it can hand it to clients and save it with the
+      // campaign, but it is not a participant: its lifecycle events would run macros that expect a
+      // chat panel and a player. The needs-initialization flag is left alone, so the first real
+      // client still runs first-time setup.
+      logger.info("Headless: not running add-on lifecycle events for {}", namespace);
+      return CompletableFuture.completedFuture(null);
+    }
+
+    CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
+    if (needInit) {
+      if (jsEventNameMap.containsKey(FIRST_INIT_EVENT)) {
+        chain = chain.thenCompose(ignored -> runJS(jsEventNameMap.get(FIRST_INIT_EVENT)));
+      }
+      if (mtScriptEventNameMap.containsKey(FIRST_INIT_EVENT)) {
+        chain =
+            chain.thenCompose(
+                ignored -> callMTSFunction(mtScriptEventNameMap.get(FIRST_INIT_EVENT)));
+      }
+      chain = chain.thenCompose(ignored -> data.setNeedsToBeInitialized(false));
+    }
+    if (jsEventNameMap.containsKey(INIT_EVENT)) {
+      chain = chain.thenCompose(ignored -> runJS(jsEventNameMap.get(INIT_EVENT)));
+    }
+    if (mtScriptEventNameMap.containsKey(INIT_EVENT)) {
+      chain = chain.thenCompose(ignored -> callMTSFunction(mtScriptEventNameMap.get(INIT_EVENT)));
+    }
+    return chain;
   }
 
   /** Registers the stat sheets that this add-on defines. */
@@ -677,7 +686,7 @@ public class AddOnLibrary implements Library {
    * @return a CompletableFuture that completes when the function MacroScript function has finished
    */
   private CompletableFuture<Void> callMTSFunction(String name) {
-    if (ModelThread.isModelThread()) {
+    if (SwingUtilities.isEventDispatchThread()) {
       var resolver = new MapToolVariableResolver(null);
       try {
         MapTool.getParser().runMacro(resolver, name + "@lib:" + namespace, "", true);
@@ -685,7 +694,7 @@ public class AddOnLibrary implements Library {
         throw new CompletionException(e);
       }
     } else {
-      ModelThread.invokeLater(
+      SwingUtilities.invokeLater(
           () -> {
             var resolver = new MapToolVariableResolver(null);
             try {
@@ -703,19 +712,16 @@ public class AddOnLibrary implements Library {
    * context.
    *
    * @param file the JavaScript file withing the file to run.
+   * @return a future that completes when the script has run.
    */
-  private void runJS(String file) {
-    readFile(file)
+  private CompletableFuture<Void> runJS(String file) {
+    return readFile(file)
         .thenAccept(
             script -> {
-              try {
-                JSScriptEngine.getJSScriptEngine()
-                    .evalScript(jsContextName, script.asAsset().getDataAsString(), true);
-              } catch (ParserException | ScriptException e) {
-                throw new RuntimeException(e);
-              }
-            })
-        .join();
+              var engine = JSScriptEngine.getInstance();
+              var context = engine.ensureContext(jsContextName, ContextType.Regular, true);
+              context.eval(script.asAsset().getDataAsString());
+            });
   }
 
   CompletableFuture<DataValue> readFile(String path) {

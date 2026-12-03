@@ -15,8 +15,8 @@
 package net.rptools.maptool.model.library.addon;
 
 import com.google.common.eventbus.Subscribe;
-import net.rptools.lib.ModelThread;
 import net.rptools.maptool.client.macro.MacroManager;
+import net.rptools.maptool.model.ModelThread;
 import net.rptools.maptool.model.library.AddOnsAddedEvent;
 import net.rptools.maptool.model.library.AddOnsRemovedEvent;
 import net.rptools.maptool.model.library.LibraryManager;

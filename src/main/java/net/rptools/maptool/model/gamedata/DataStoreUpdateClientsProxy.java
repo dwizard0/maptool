@@ -20,8 +20,6 @@ import java.util.Collection;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutionException;
 import net.rptools.lib.MD5Key;
 import net.rptools.maptool.client.MapTool;
 import net.rptools.maptool.language.I18N;
@@ -93,25 +91,49 @@ class DataStoreUpdateClientsProxy implements DataStore {
    * @param namespace the namespace of the property
    * @param data the data value of the property
    */
-  private void notifyClientsOfDataUpdate(String type, String namespace, DataValue data) {
-    try {
-      sendAssetsToServer(data);
-      MapTool.serverCommand().updateData(type, namespace, toDto(data).get());
-    } catch (InterruptedException | ExecutionException e) {
-      log.error(I18N.getText("data.error.sendingUpdate"));
-      throw new CompletionException(e.getCause());
-    }
+  private CompletableFuture<DataValue> notifyClientsOfDataUpdate(
+      String type, String namespace, DataValue data) {
+    return toDto(data)
+        .thenApply(
+            dto -> {
+              sendAssetsToServer(data);
+              MapTool.serverCommand().updateData(type, namespace, dto);
+              return data;
+            })
+        .whenComplete(
+            (value, error) -> {
+              if (error != null) {
+                log.error(I18N.getText("data.error.sendingUpdate"), error);
+              }
+            });
+  }
+
+  /**
+   * Notifies remote clients of a new data namespace.
+   *
+   * @param propertyType the type of the property
+   * @param namespace the namespace of the property
+   */
+  private CompletableFuture<Void> updateNamespaceOnClients(String propertyType, String namespace) {
+    return toDto(propertyType, namespace)
+        .thenAccept(
+            dto -> {
+              sendAssetsToServer(dto);
+              MapTool.serverCommand().updateDataNamespace(dto);
+            })
+        .whenComplete(
+            (value, error) -> {
+              if (error != null) {
+                log.error(I18N.getText("data.error.sendingUpdate"), error);
+              }
+            });
   }
 
   @Override
   public CompletableFuture<DataValue> setProperty(String type, String namespace, DataValue value) {
     return dataStore
         .setProperty(type, namespace, value)
-        .thenApply(
-            v -> {
-              notifyClientsOfDataUpdate(type, namespace, v);
-              return v;
-            });
+        .thenCompose(v -> notifyClientsOfDataUpdate(type, namespace, v));
   }
 
   @Override
@@ -119,11 +141,7 @@ class DataStoreUpdateClientsProxy implements DataStore {
       String type, String namespace, String name, long value) {
     return dataStore
         .setLongProperty(type, namespace, name, value)
-        .thenApply(
-            v -> {
-              notifyClientsOfDataUpdate(type, namespace, v);
-              return v;
-            });
+        .thenCompose(v -> notifyClientsOfDataUpdate(type, namespace, v));
   }
 
   @Override
@@ -131,11 +149,7 @@ class DataStoreUpdateClientsProxy implements DataStore {
       String type, String namespace, String name, double value) {
     return dataStore
         .setDoubleProperty(type, namespace, name, value)
-        .thenApply(
-            v -> {
-              notifyClientsOfDataUpdate(type, namespace, v);
-              return v;
-            });
+        .thenCompose(v -> notifyClientsOfDataUpdate(type, namespace, v));
   }
 
   @Override
@@ -143,11 +157,7 @@ class DataStoreUpdateClientsProxy implements DataStore {
       String type, String namespace, String name, String value) {
     return dataStore
         .setStringProperty(type, namespace, name, value)
-        .thenApply(
-            v -> {
-              notifyClientsOfDataUpdate(type, namespace, v);
-              return v;
-            });
+        .thenCompose(v -> notifyClientsOfDataUpdate(type, namespace, v));
   }
 
   @Override
@@ -155,11 +165,7 @@ class DataStoreUpdateClientsProxy implements DataStore {
       String type, String namespace, String name, boolean value) {
     return dataStore
         .setBooleanProperty(type, namespace, name, value)
-        .thenApply(
-            v -> {
-              notifyClientsOfDataUpdate(type, namespace, v);
-              return v;
-            });
+        .thenCompose(v -> notifyClientsOfDataUpdate(type, namespace, v));
   }
 
   @Override
@@ -167,11 +173,7 @@ class DataStoreUpdateClientsProxy implements DataStore {
       String type, String namespace, String name, JsonArray value) {
     return dataStore
         .setJsonArrayProperty(type, namespace, name, value)
-        .thenApply(
-            v -> {
-              notifyClientsOfDataUpdate(type, namespace, v);
-              return v;
-            });
+        .thenCompose(v -> notifyClientsOfDataUpdate(type, namespace, v));
   }
 
   @Override
@@ -179,11 +181,7 @@ class DataStoreUpdateClientsProxy implements DataStore {
       String type, String namespace, String name, JsonObject value) {
     return dataStore
         .setJsonObjectProperty(type, namespace, name, value)
-        .thenApply(
-            v -> {
-              notifyClientsOfDataUpdate(type, namespace, v);
-              return v;
-            });
+        .thenCompose(v -> notifyClientsOfDataUpdate(type, namespace, v));
   }
 
   @Override
@@ -191,11 +189,7 @@ class DataStoreUpdateClientsProxy implements DataStore {
       String type, String namespace, String name, Asset value) {
     return dataStore
         .setAssetProperty(type, namespace, name, value)
-        .thenApply(
-            v -> {
-              notifyClientsOfDataUpdate(type, namespace, v);
-              return v;
-            });
+        .thenCompose(v -> notifyClientsOfDataUpdate(type, namespace, v));
   }
 
   @Override
@@ -208,17 +202,7 @@ class DataStoreUpdateClientsProxy implements DataStore {
   public CompletableFuture<Void> createNamespace(String propertyType, String namespace) {
     return dataStore
         .createNamespace(propertyType, namespace)
-        .thenRun(
-            () -> {
-              try {
-                var namespaceDto = toDto(propertyType, namespace).get();
-                sendAssetsToServer(namespaceDto);
-                MapTool.serverCommand().updateDataNamespace(namespaceDto);
-              } catch (InterruptedException | ExecutionException e) {
-                log.error(I18N.getText("data.error.sendingUpdate"));
-                throw new CompletionException(e.getCause());
-              }
-            });
+        .thenCompose(ignored -> updateNamespaceOnClients(propertyType, namespace));
   }
 
   @Override
@@ -226,17 +210,7 @@ class DataStoreUpdateClientsProxy implements DataStore {
       String propertyType, String namespace, Collection<DataValue> initialData) {
     return dataStore
         .createNamespaceWithInitialData(propertyType, namespace, initialData)
-        .thenRun(
-            () -> {
-              try {
-                var namespaceDto = toDto(propertyType, namespace).get();
-                sendAssetsToServer(namespaceDto);
-                MapTool.serverCommand().updateDataNamespace(namespaceDto);
-              } catch (InterruptedException | ExecutionException e) {
-                log.error(I18N.getText("data.error.sendingUpdate"));
-                throw new CompletionException(e.getCause());
-              }
-            });
+        .thenCompose(ignored -> updateNamespaceOnClients(propertyType, namespace));
   }
 
   @Override
@@ -244,17 +218,7 @@ class DataStoreUpdateClientsProxy implements DataStore {
       String propertyType, String namespace, Map<String, DataType> dataTypes) {
     return dataStore
         .createNamespaceWithTypes(propertyType, namespace, dataTypes)
-        .thenRun(
-            () -> {
-              try {
-                var namespaceDto = toDto(propertyType, namespace).get();
-                sendAssetsToServer(namespaceDto);
-                MapTool.serverCommand().updateDataNamespace(namespaceDto);
-              } catch (InterruptedException | ExecutionException e) {
-                log.error(I18N.getText("data.error.sendingUpdate"));
-                throw new CompletionException(e.getCause());
-              }
-            });
+        .thenCompose(ignored -> updateNamespaceOnClients(propertyType, namespace));
   }
 
   @Override
@@ -291,14 +255,11 @@ class DataStoreUpdateClientsProxy implements DataStore {
   }
 
   /**
-   * Makes sure the server has the assets referenced by a value before the value is announced.
+   * Sends the asset an asset-valued property refers to, before the property itself. A server that
+   * is not this client's own has no way to fetch an asset it was never sent, and resolving the
+   * property waits for the asset.
    *
-   * <p>The server stores game data in its own data store, and importing an asset-valued property
-   * needs the asset itself. When the server is a dedicated server rather than the GM's own client
-   * it has no other way to obtain it, so the asset is pushed first. This mirrors what {@code
-   * ServerCommand.setBoard} does for board images.
-   *
-   * @param data the value about to be announced
+   * @param data the value about to be sent.
    */
   private void sendAssetsToServer(DataValue data) {
     if (data == null || data.getDataType() != DataType.ASSET || data.isUndefined()) {
@@ -308,9 +269,9 @@ class DataStoreUpdateClientsProxy implements DataStore {
   }
 
   /**
-   * Makes sure the server has the assets referenced by a namespace before it is announced.
+   * Sends the assets that the asset-valued properties of a namespace refer to.
    *
-   * @param dto the namespace about to be announced
+   * @param dto the namespace about to be sent.
    * @see #sendAssetsToServer(DataValue)
    */
   private void sendAssetsToServer(GameDataDto dto) {
@@ -322,9 +283,9 @@ class DataStoreUpdateClientsProxy implements DataStore {
   }
 
   /**
-   * Sends a single asset to the server, if it is available locally.
+   * Sends one asset to the server.
    *
-   * @param asset the asset to send, which may be {@code null}
+   * @param asset the asset, or {@code null} if it is not available here.
    * @see #sendAssetsToServer(DataValue)
    */
   private void sendAssetToServer(Asset asset) {
