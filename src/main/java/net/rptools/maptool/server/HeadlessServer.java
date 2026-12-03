@@ -26,6 +26,7 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -128,6 +129,22 @@ public class HeadlessServer {
     // to a directory literally named that.
     AppUtil.initLogging();
     Logger log = LogManager.getLogger(HeadlessServer.class);
+
+    // Stop requests are answered from here on, so a stop command sent while the server is still
+    // starting gets its answer at once. The stop itself waits until the server has started, so it
+    // always ends with the final save. Not earlier: answering a request may log.
+    var started = new CompletableFuture<Runnable>();
+    if (stopClaim != null) {
+      stopClaim.watch(
+          () -> {
+            log.info("Stop requested with {}", HeadlessStop.ARGUMENT);
+            if (!started.isDone()) {
+              log.info("The server is still starting; it stops as soon as it has started");
+            }
+            started.join().run();
+            System.exit(0);
+          });
+    }
 
     // The campaign model is confined to one thread. A client uses the event dispatch thread; a
     // server with no user interface owns a thread of its own, chosen here before any model work.
@@ -254,13 +271,8 @@ public class HeadlessServer {
     log.info("Reporting version: {}", MapTool.getVersion());
     log.info("Campaign has {} zone(s)", campaign.getZones().size());
 
+    started.complete(stop);
     if (stopClaim != null) {
-      stopClaim.watch(
-          () -> {
-            log.info("Stop requested with {}", HeadlessStop.ARGUMENT);
-            stop.run();
-            System.exit(0);
-          });
       log.info("To stop this server cleanly: MapTool {}:{}", HeadlessStop.ARGUMENT, settingsFile);
     }
 

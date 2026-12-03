@@ -127,6 +127,17 @@ final class HeadlessServerProcess {
    */
   static HeadlessServerProcess startFromSettingsFile(Path home, String name, String settings)
       throws IOException, InterruptedException {
+    var server = launchFromSettingsFile(home, name, settings);
+    server.awaitListening();
+    return server;
+  }
+
+  /**
+   * Like {@link #startFromSettingsFile}, but returns as soon as the process has been started,
+   * without waiting for the server to listen.
+   */
+  static HeadlessServerProcess launchFromSettingsFile(Path home, String name, String settings)
+      throws IOException {
     int port = freePort();
     Path file = home.resolve(name + "-settings.json");
     String json =
@@ -151,7 +162,6 @@ final class HeadlessServerProcess {
             false,
             "net.rptools.maptool.client.LaunchInstructions",
             List.of("-headless:" + file.toAbsolutePath()));
-    server.awaitListening();
     return server;
   }
 

@@ -886,6 +886,40 @@ class HeadlessServerEndToEndTest {
     assertTrue(again.output().contains("No server is running"), again.output());
   }
 
+  @Test
+  void aStopRequestedWhileTheServerIsStartingWaitsForItAndEndsWithAFinalSave() throws Exception {
+    Files.createDirectories(home.resolve("saves"));
+    var server =
+        HeadlessServerProcess.launchFromSettingsFile(
+            home, "starting", "\"autosaveMinutes\": 0, \"save\": \"saves/starting.cmpgn\"");
+    servers.add(server);
+    Path settings = home.resolve("starting-settings.json").toAbsolutePath();
+
+    // Ask as soon as the server has claimed its settings file, well before it has started.
+    Path lock = HeadlessStop.lockFile(settings);
+    long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+    while (!(Files.exists(lock) && Files.readString(lock).contains("token="))) {
+      assertTrue(System.nanoTime() < deadline, "the server never claimed its settings file");
+      Thread.sleep(20);
+    }
+    var stop =
+        HeadlessServerProcess.runLauncher(
+            home, "stop-while-starting", List.of("-headless-stop:" + settings));
+    assertEquals(0, stop.exitCode(), stop.output());
+
+    var exited = server.awaitExit();
+    String output = exited.output();
+    assertEquals(0, exited.exitCode(), output);
+    int requested = output.indexOf("Stop requested");
+    int listening = output.indexOf("listening on port");
+    assertTrue(
+        requested >= 0 && listening > requested,
+        "the request should have arrived while the server was starting:\n" + output);
+    assertTrue(output.contains("it stops as soon as it has started"), output);
+    assertEquals(1, output.split("Writing final campaign save", -1).length - 1, output);
+    assertTrue(Files.isRegularFile(home.resolve("saves/starting.cmpgn")), output);
+  }
+
   private void assertPerPlayerLogins(int port) throws Exception {
     String version = HeadlessServerProcess.VERSION;
     // A password only opens its own player's login.
