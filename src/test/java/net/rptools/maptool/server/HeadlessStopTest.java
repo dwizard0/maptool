@@ -16,19 +16,28 @@ package net.rptools.maptool.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.PrintStream;
+import java.io.StringReader;
 import java.io.UncheckedIOException;
+import java.net.InetAddress;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.Properties;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -51,6 +60,24 @@ class HeadlessStopTest {
         new PrintStream(err, true, StandardCharsets.UTF_8));
   }
 
+  private Properties lockFileContent() throws IOException {
+    var details = new Properties();
+    details.load(new StringReader(Files.readString(HeadlessStop.lockFile(settings()))));
+    return details;
+  }
+
+  /** Sends a stop request carrying the given token straight to the port; returns the answer. */
+  private String request(int port, String token) throws IOException {
+    try (var socket = new Socket(InetAddress.getLoopbackAddress(), port)) {
+      socket.setSoTimeout(5000);
+      socket.getOutputStream().write((token + "\n").getBytes(StandardCharsets.UTF_8));
+      socket.getOutputStream().flush();
+      return new BufferedReader(
+              new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))
+          .readLine();
+    }
+  }
+
   @Test
   void theArgumentNamesTheSettingsFile() {
     assertEquals(
@@ -71,25 +98,33 @@ class HeadlessStopTest {
             new String[] {"-headless-stop"},
             new PrintStream(out, true, StandardCharsets.UTF_8),
             new PrintStream(err, true, StandardCharsets.UTF_8));
-    assertEquals(2, code);
+    assertEquals(HeadlessStop.FAILED, code);
     assertTrue(err.toString(StandardCharsets.UTF_8).contains("settings file"));
   }
 
   @Test
   void stoppingWhenNoServerIsRunningSaysSo() throws Exception {
-    assertEquals(1, stop(Duration.ofSeconds(5)));
+    assertEquals(HeadlessStop.NONE_RUNNING, stop(Duration.ofSeconds(5)));
     assertTrue(err.toString(StandardCharsets.UTF_8).contains("No server is running"));
-    assertFalse(Files.exists(HeadlessStop.stopFile(settings())), "no request left behind");
+  }
+
+  @Test
+  void aLockFileLeftByAServerThatEndedDoesNotCount() throws Exception {
+    HeadlessStop.claim(settings()).close();
+    assertTrue(Files.exists(HeadlessStop.lockFile(settings())));
+
+    assertEquals(HeadlessStop.NONE_RUNNING, stop(Duration.ofSeconds(5)));
+    HeadlessStop.claim(settings()).close();
   }
 
   @Test
   void aRunningServerIsAskedToStopAndTheCommandWaitsUntilItHas() throws Exception {
     var claim = HeadlessStop.claim(settings());
-    var stopped = new AtomicBoolean();
+    var stops = new AtomicInteger();
     claim.watch(
         () -> {
-          // Stand-in for the server's shutdown: the lock goes when the process ends.
-          stopped.set(true);
+          // Stand-in for the server's stop: the lock goes when the process ends.
+          stops.incrementAndGet();
           try {
             claim.close();
           } catch (IOException e) {
@@ -97,17 +132,60 @@ class HeadlessStopTest {
           }
         });
 
-    assertEquals(0, stop(Duration.ofSeconds(30)), err.toString(StandardCharsets.UTF_8));
-    assertTrue(stopped.get());
+    assertEquals(
+        HeadlessStop.STOPPED, stop(Duration.ofSeconds(30)), err.toString(StandardCharsets.UTF_8));
+    assertEquals(1, stops.get());
     assertTrue(out.toString(StandardCharsets.UTF_8).contains("The server has stopped"));
-    assertFalse(Files.exists(HeadlessStop.stopFile(settings())));
   }
 
   @Test
   void aServerThatDoesNotStopInTimeIsReported() throws Exception {
     try (var claim = HeadlessStop.claim(settings())) {
-      assertEquals(1, stop(Duration.ofSeconds(1)));
+      claim.watch(() -> {});
+      assertEquals(HeadlessStop.FAILED, stop(Duration.ofSeconds(1)));
       assertTrue(err.toString(StandardCharsets.UTF_8).contains("still running"));
+    }
+  }
+
+  @Test
+  void aRequestWithTheWrongTokenIsRefusedAndTheServerKeepsRunning() throws Exception {
+    try (var claim = HeadlessStop.claim(settings())) {
+      var stops = new AtomicInteger();
+      claim.watch(stops::incrementAndGet);
+      String token = lockFileContent().getProperty("token");
+
+      assertEquals(HeadlessStop.REFUSED, request(claim.port(), "0".repeat(token.length())));
+      assertEquals(HeadlessStop.REFUSED, request(claim.port(), ""));
+      assertEquals(0, stops.get());
+      assertFalse(HeadlessStop.isFree(HeadlessStop.lockFile(settings())));
+
+      // The listener is still there, and only the first accepted request stops the server.
+      assertEquals(HeadlessStop.ACCEPTED, request(claim.port(), token));
+      assertEquals(HeadlessStop.ACCEPTED, request(claim.port(), token));
+      assertEquals(1, stops.get());
+    }
+  }
+
+  @Test
+  void theLockFileSaysHowToReachTheServerAndOnlyItsOwnerCanReadIt() throws Exception {
+    String firstToken;
+    try (var claim = HeadlessStop.claim(settings())) {
+      // Read while the lock is held: the locked byte is past the content.
+      var details = lockFileContent();
+      assertEquals(String.valueOf(claim.port()), details.getProperty("port"));
+      firstToken = details.getProperty("token");
+      assertEquals(64, firstToken.length(), firstToken);
+
+      var view =
+          Files.getFileAttributeView(
+              HeadlessStop.lockFile(settings()), PosixFileAttributeView.class);
+      if (view != null) {
+        assertEquals(
+            PosixFilePermissions.fromString("rw-------"), view.readAttributes().permissions());
+      }
+    }
+    try (var claim = HeadlessStop.claim(settings())) {
+      assertNotEquals(firstToken, lockFileContent().getProperty("token"), "a new token each start");
     }
   }
 
@@ -119,13 +197,5 @@ class HeadlessStopTest {
     }
     // Once the first has gone, the file can be used again.
     HeadlessStop.claim(settings()).close();
-  }
-
-  @Test
-  void aStopRequestLeftFromBeforeIsClearedWhenAServerStarts() throws Exception {
-    Files.writeString(HeadlessStop.stopFile(settings()), "old");
-    try (var claim = HeadlessStop.claim(settings())) {
-      assertFalse(Files.exists(HeadlessStop.stopFile(settings())));
-    }
   }
 }

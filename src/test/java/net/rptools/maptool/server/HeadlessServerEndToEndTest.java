@@ -30,6 +30,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -859,8 +861,23 @@ class HeadlessServerEndToEndTest {
     var exited = server.awaitExit();
     assertEquals(0, exited.exitCode(), exited.output());
     assertTrue(exited.output().contains("Stop requested"), exited.output());
-    assertTrue(exited.output().contains("Writing final campaign save"), exited.output());
+    // The stop request and the JVM's exit both lead to the one stop; only the first does anything.
+    assertEquals(
+        1, exited.output().split("Writing final campaign save", -1).length - 1, exited.output());
     assertTrue(Files.isRegularFile(home.resolve("saves/stopped.cmpgn")), exited.output());
+
+    // The settings file holds passwords; the server warns when other accounts can read it.
+    var view = Files.getFileAttributeView(Path.of(settings), PosixFileAttributeView.class);
+    if (view != null) {
+      var permissions = view.readAttributes().permissions();
+      boolean othersCanRead =
+          permissions.contains(PosixFilePermission.GROUP_READ)
+              || permissions.contains(PosixFilePermission.OTHERS_READ);
+      assertEquals(
+          othersCanRead,
+          exited.output().contains("can be read by other accounts"),
+          permissions + "\n" + exited.output());
+    }
 
     var again =
         HeadlessServerProcess.runLauncher(

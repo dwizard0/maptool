@@ -19,12 +19,15 @@ import java.io.IOException;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import javax.imageio.ImageIO;
 import net.rptools.lib.net.RPTURLStreamHandlerFactory;
@@ -68,6 +71,9 @@ public class HeadlessServer {
 
   /** Held for the life of a server started from a settings file; see {@link HeadlessStop}. */
   private static HeadlessStop.Claim stopClaim;
+
+  /** Set by the first of the ways the server is stopped; the others then do nothing. */
+  private static final AtomicBoolean stopping = new AtomicBoolean();
 
   public static void main(String[] args) {
     try {
@@ -132,6 +138,9 @@ public class HeadlessServer {
     }
     for (String note : HeadlessSettings.notes()) {
       log.info(note);
+    }
+    if (settingsFile != null) {
+      warnIfOthersCanReadPasswords(log, settingsFile);
     }
     MapTool.setHeadless(true);
 
@@ -225,16 +234,20 @@ public class HeadlessServer {
             Integer.getInteger("maptool.idleSaveMinutes", 60));
     persister.start();
 
-    Runtime.getRuntime()
-        .addShutdownHook(
-            new Thread(
-                () -> {
-                  log.info("Stopping headless server");
-                  persister.shutdown();
-                  server.stop();
-                  log.info("Headless server stopped");
-                  LogManager.shutdown();
-                }));
+    // Every way of stopping (Ctrl+C, a signal, the service manager, the stop command) ends here,
+    // and only the first call does anything, so the final save is written exactly once.
+    Runnable stop =
+        () -> {
+          if (!stopping.compareAndSet(false, true)) {
+            return;
+          }
+          log.info("Stopping headless server");
+          persister.shutdown();
+          server.stop();
+          log.info("Headless server stopped");
+          LogManager.shutdown();
+        };
+    Runtime.getRuntime().addShutdownHook(new Thread(stop, "headless-stop"));
 
     server.start();
     log.info("Headless MapTool server listening on port {}", port);
@@ -242,10 +255,10 @@ public class HeadlessServer {
     log.info("Campaign has {} zone(s)", campaign.getZones().size());
 
     if (stopClaim != null) {
-      // Exiting runs the shutdown hook above, which writes the final save.
       stopClaim.watch(
           () -> {
             log.info("Stop requested with {}", HeadlessStop.ARGUMENT);
+            stop.run();
             System.exit(0);
           });
       log.info("To stop this server cleanly: MapTool {}:{}", HeadlessStop.ARGUMENT, settingsFile);
@@ -393,5 +406,36 @@ public class HeadlessServer {
       value = System.getenv(environment);
     }
     return value == null ? fallback : value;
+  }
+
+  /**
+   * Logs a warning when a settings file that holds passwords can be read by accounts other than its
+   * owner. Only checked where the file system has POSIX permissions.
+   *
+   * @param log where to warn
+   * @param settingsFile the settings file the server was started from
+   */
+  private static void warnIfOthersCanReadPasswords(Logger log, Path settingsFile) {
+    try {
+      var view = Files.getFileAttributeView(settingsFile, PosixFileAttributeView.class);
+      if (view == null) {
+        return;
+      }
+      var permissions = view.readAttributes().permissions();
+      if (!permissions.contains(PosixFilePermission.GROUP_READ)
+          && !permissions.contains(PosixFilePermission.OTHERS_READ)) {
+        return;
+      }
+      String text = Files.readString(settingsFile);
+      if (text.contains("\"gmPassword\"") || text.contains("\"playerPassword\"")) {
+        log.warn(
+            "{} holds passwords and can be read by other accounts on this machine. Make it"
+                + " readable only by you (chmod 600), or use \"passwordFile\": true for"
+                + " per-player passwords instead.",
+            settingsFile);
+      }
+    } catch (IOException e) {
+      log.warn("Could not check who can read {}", settingsFile, e);
+    }
   }
 }

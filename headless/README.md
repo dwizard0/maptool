@@ -108,7 +108,10 @@ java <JVM options> -cp <classpath> net.rptools.maptool.client.LaunchInstructions
 - Heap size and the data directory are JVM options (`-Xmx`,
   `-DMAPTOOL_DATADIR`), not settings.
 - The file holds passwords: keep it readable only by the account that runs the
-  server.
+  server (`chmod 600` on Linux and macOS). The server logs a warning at startup
+  if other accounts can read a settings file that holds passwords. Per-player
+  passwords (`"passwordFile": true`, see below) keep no plain-text password in
+  the settings file at all.
 
 Tested with installed MapTool's own launchers: `MapTool -headless:<file>` on
 Linux and `MapTool.exe -headless:<file>` on Windows both start the server. To
@@ -130,13 +133,21 @@ same settings file.
 MapTool.exe -headless-stop:C:\maptool\server-settings.json
 ```
 
-The server notices within a second, writes its final save and exits; the
-command waits until it has (up to five minutes, `-Dmaptool.stopTimeoutSeconds`
-to change) and exits with 0 when the server has stopped, 1 if no server was
-running from that file or it did not stop in time, and 2 if the command was
-wrong. It works through two files beside the settings file:
-`<file>.lock`, which the server holds locked while it runs (so a second server
-cannot be started from the same file), and `<file>.stop`, the request itself.
+The server writes its final save and exits; the command waits until it has
+(up to five minutes, `-Dmaptool.stopTimeoutSeconds` to change) and exits with:
+
+| Exit code | Meaning |
+|-----------|---------|
+| 0 | the server has stopped |
+| 1 | no server was running from that settings file |
+| 2 | the command was wrong, the request failed, or the server did not stop in time |
+
+It works through `<file>.lock` beside the settings file. The server holds a
+lock on it while it runs, so a second server cannot be started from the same
+file, and the operating system releases the lock however the server ends. The
+file holds the loopback port the server listens on for the request and a token
+the request must carry, new each start; on Linux and macOS it is readable only
+by the account that runs the server, so other accounts cannot stop it.
 From PowerShell, `Start-Process MapTool.exe -ArgumentList '-headless-stop:<file>' -Wait -PassThru`
 shows the exit code, since `MapTool.exe` has no console.
 
