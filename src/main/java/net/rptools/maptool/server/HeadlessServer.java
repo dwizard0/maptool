@@ -56,8 +56,10 @@ import org.apache.logging.log4j.Logger;
  * <ul>
  *   <li>{@code maptool.port} (default 51234)
  *   <li>{@code maptool.name} (default "MapTool Headless")
- *   <li>{@code maptool.gmPassword} (default "gm")
- *   <li>{@code maptool.playerPassword} (default "player")
+ *   <li>{@code maptool.gmPassword}, or the environment variable {@code MAPTOOL_GM_PASSWORD}
+ *       (default "gm")
+ *   <li>{@code maptool.playerPassword}, or the environment variable {@code MAPTOOL_PLAYER_PASSWORD}
+ *       (default "player")
  *   <li>{@code maptool.campaign} path to a .cmpgn file; a basic campaign is used if absent
  * </ul>
  */
@@ -161,8 +163,8 @@ public class HeadlessServer {
     // to the public RPTools registry. Make that opt-in.
     boolean register = Boolean.getBoolean("maptool.register");
     String serverName = register ? System.getProperty("maptool.name", "MapTool Headless") : null;
-    String gmPassword = System.getProperty("maptool.gmPassword", "gm");
-    String playerPassword = System.getProperty("maptool.playerPassword", "player");
+    String gmPassword = password("maptool.gmPassword", "MAPTOOL_GM_PASSWORD", "gm");
+    String playerPassword = password("maptool.playerPassword", "MAPTOOL_PLAYER_PASSWORD", "player");
     String campaignPath = System.getProperty("maptool.campaign", "");
 
     Campaign campaign;
@@ -373,5 +375,23 @@ public class HeadlessServer {
     boolean flag = Boolean.parseBoolean(value.trim());
     setter.accept(flag);
     log.info("Policy {} = {}", name, flag);
+  }
+
+  /**
+   * A password from a system property (a settings file sets these), else from an environment
+   * variable, else the default. An environment variable keeps the password off the command line,
+   * which any account on the machine can read.
+   *
+   * @param property the system property
+   * @param environment the environment variable
+   * @param fallback the default
+   * @return the password
+   */
+  private static String password(String property, String environment, String fallback) {
+    String value = System.getProperty(property);
+    if (value == null) {
+      value = System.getenv(environment);
+    }
+    return value == null ? fallback : value;
   }
 }

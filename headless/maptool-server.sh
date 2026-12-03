@@ -19,6 +19,10 @@ PORT="${MAPTOOL_PORT:-51234}"
 GM_PASSWORD="${MAPTOOL_GM_PASSWORD:-gm}"
 PLAYER_PASSWORD="${MAPTOOL_PLAYER_PASSWORD:-player}"
 PASSWORD_FILE="${MAPTOOL_PASSWORD_FILE:-false}"
+# The passwords reach the server through its environment, not its command line: any account on
+# the machine can read a process's command line, but only its owner can read its environment.
+export MAPTOOL_GM_PASSWORD="$GM_PASSWORD"
+export MAPTOOL_PLAYER_PASSWORD="$PLAYER_PASSWORD"
 CAMPAIGN="${MAPTOOL_CAMPAIGN:-}"
 SAVE="${MAPTOOL_SAVE:-}"
 AUTOSAVE_MINUTES="${MAPTOOL_AUTOSAVE_MINUTES:-5}"
@@ -50,8 +54,6 @@ OPENS=(
 PROPS=(
   -Djava.awt.headless=true
   "-Dmaptool.port=$PORT"
-  "-Dmaptool.gmPassword=$GM_PASSWORD"
-  "-Dmaptool.playerPassword=$PLAYER_PASSWORD"
   "-Dmaptool.passwordFile=$PASSWORD_FILE"
   "-Dmaptool.autosaveMinutes=$AUTOSAVE_MINUTES"
   "-Dmaptool.backups=$BACKUPS"
