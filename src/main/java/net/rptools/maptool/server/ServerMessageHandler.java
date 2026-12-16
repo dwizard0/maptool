@@ -17,14 +17,10 @@ package net.rptools.maptool.server;
 import static net.rptools.maptool.server.proto.Message.MessageTypeCase.HEARTBEAT_MSG;
 
 import java.awt.geom.Area;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
 import net.rptools.clientserver.simple.MessageHandler;
 import net.rptools.lib.MD5Key;
@@ -41,11 +37,6 @@ import net.rptools.maptool.model.Zone.VisionType;
 import net.rptools.maptool.model.drawing.Drawable;
 import net.rptools.maptool.model.drawing.DrawnElement;
 import net.rptools.maptool.model.drawing.Pen;
-import net.rptools.maptool.model.gamedata.DataStoreManager;
-import net.rptools.maptool.model.gamedata.GameDataImporter;
-import net.rptools.maptool.model.library.LibraryManager;
-import net.rptools.maptool.model.library.addon.AddOnLibraryImporter;
-import net.rptools.maptool.model.library.addon.TransferableAddOnLibrary;
 import net.rptools.maptool.model.topology.Wall;
 import net.rptools.maptool.model.topology.WallTopology;
 import net.rptools.maptool.model.zones.TokensAdded;
@@ -53,8 +44,6 @@ import net.rptools.maptool.model.zones.TokensRemoved;
 import net.rptools.maptool.model.zones.ZoneAdded;
 import net.rptools.maptool.model.zones.ZoneRemoved;
 import net.rptools.maptool.server.proto.*;
-import net.rptools.maptool.server.proto.AddAddOnLibraryMsg;
-import net.rptools.maptool.server.proto.RemoveAddOnLibraryMsg;
 import net.rptools.maptool.transfer.AssetProducer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -100,22 +89,6 @@ public class ServerMessageHandler implements MessageHandler {
           Message.MessageTypeCase.GET_ZONE_MSG,
           Message.MessageTypeCase.UPDATE_PLAYER_STATUS_MSG,
           Message.MessageTypeCase.BOOT_PLAYER_MSG);
-
-  /**
-   * Applies game data updates to the server's own data store, off the message handling thread.
-   *
-   * <p>Importing an asset-valued property waits for the asset to be available, which can take an
-   * arbitrary amount of time, or never complete if the asset was never sent. Doing that work here
-   * rather than inline keeps a single bad value from stalling the server. A single thread is used
-   * so that updates are still applied in the order they arrived.
-   */
-  private final ExecutorService dataStoreExecutor =
-      Executors.newSingleThreadExecutor(
-          runnable -> {
-            var thread = new Thread(runnable, "server-game-data");
-            thread.setDaemon(true);
-            return thread;
-          });
 
   public ServerMessageHandler(MapToolServer server) {
     this.server = server;
@@ -175,77 +148,54 @@ public class ServerMessageHandler implements MessageHandler {
                 TOGGLE_TOKEN_MOVE_WAYPOINT_MSG,
                 UPDATE_TOKEN_MOVE_MSG ->
             sendToClients(id, msg);
-        case SET_BOARD_MSG -> {
-          handle(msg.getSetBoardMsg());
+        // Add-ons are stored in the server's own list straight away, not on the model thread, for
+        // the same reasons as game data. They are not registered: the server never runs them.
+        case ADD_ADD_ON_LIBRARY_MSG -> {
+          server.getAddOnLibraries().add(msg.getAddAddOnLibraryMsg().getAddOnsList());
+          server.noteCampaignChange();
           sendToClients(id, msg);
         }
+        case REMOVE_ADD_ON_LIBRARY_MSG -> {
+          server.getAddOnLibraries().remove(msg.getRemoveAddOnLibraryMsg().getNamespacesList());
+          server.noteCampaignChange();
+          sendToClients(id, msg);
+        }
+        case REMOVE_ALL_ADD_ON_LIBRARIES_MSG -> {
+          server.getAddOnLibraries().clear();
+          server.noteCampaignChange();
+          sendToClients(id, msg);
+        }
+        // Game data is applied to the server's own copy straight away, not on the model thread:
+        // it is not part of the campaign, and a player joining next must get it.
         case UPDATE_DATA_STORE_MSG -> {
-          var dataMsg = msg.getUpdateDataStoreMsg();
-          dataStoreExecutor.execute(
-              () -> {
-                handle(dataMsg);
-                server.noteCampaignChange();
-              });
+          server.getGameData().add(msg.getUpdateDataStoreMsg().getStore());
+          server.noteCampaignChange();
           sendToClients(id, msg);
         }
         case UPDATE_DATA_NAMESPACE_MSG -> {
-          var dataMsg = msg.getUpdateDataNamespaceMsg();
-          dataStoreExecutor.execute(
-              () -> {
-                handle(dataMsg);
-                server.noteCampaignChange();
-              });
+          server.getGameData().add(msg.getUpdateDataNamespaceMsg().getData());
+          server.noteCampaignChange();
           sendToClients(id, msg);
         }
         case UPDATE_DATA_MSG -> {
           var dataMsg = msg.getUpdateDataMsg();
-          dataStoreExecutor.execute(
-              () -> {
-                handle(dataMsg);
-                server.noteCampaignChange();
-              });
+          server.getGameData().set(dataMsg.getType(), dataMsg.getNamespace(), dataMsg.getValue());
+          server.noteCampaignChange();
           sendToClients(id, msg);
         }
         case REMOVE_DATA_MSG -> {
           var dataMsg = msg.getRemoveDataMsg();
-          dataStoreExecutor.execute(
-              () -> {
-                handle(dataMsg);
-                server.noteCampaignChange();
-              });
-          sendToClients(id, msg);
-        }
-        case REMOVE_DATA_NAMESPACE_MSG -> {
-          var dataMsg = msg.getRemoveDataNamespaceMsg();
-          dataStoreExecutor.execute(
-              () -> {
-                handle(dataMsg);
-                server.noteCampaignChange();
-              });
+          server.getGameData().remove(dataMsg.getType(), dataMsg.getNamespace(), dataMsg.getName());
+          server.noteCampaignChange();
           sendToClients(id, msg);
         }
         case REMOVE_DATA_STORE_MSG -> {
-          var dataMsg = msg.getRemoveDataStoreMsg();
-          dataStoreExecutor.execute(
-              () -> {
-                handle(dataMsg);
-                server.noteCampaignChange();
-              });
+          server.getGameData().clear();
+          server.noteCampaignChange();
           sendToClients(id, msg);
         }
-        case ADD_ADD_ON_LIBRARY_MSG -> {
-          handle(msg.getAddAddOnLibraryMsg());
-          sendToClients(id, msg);
-        }
-        case REMOVE_ADD_ON_LIBRARY_MSG -> {
-          handle(msg.getRemoveAddOnLibraryMsg());
-          sendToClients(id, msg);
-        }
-        case REMOVE_ALL_ADD_ON_LIBRARIES_MSG -> {
-          // Logged because this empties the campaign's add-on libraries, which is a large and
-          // otherwise invisible change to what the server will save and hand to joining clients.
-          log.info("Removing all add-on libraries, as asked by {}", id);
-          new LibraryManager().deregisterAddOnLibrariesLocally();
+        case SET_BOARD_MSG -> {
+          handle(msg.getSetBoardMsg());
           sendToClients(id, msg);
         }
         case EXPOSE_FOW_MSG -> {
@@ -568,7 +518,7 @@ public class ServerMessageHandler implements MessageHandler {
             return;
           }
 
-          token.updateProperties(zone, updates);
+          token.updateProperties(updates);
         });
   }
 
@@ -1112,10 +1062,14 @@ public class ServerMessageHandler implements MessageHandler {
       server.addAssetProducer(id, producer);
 
     } catch (IllegalArgumentException iae) {
-      // Sending an empty asset will cause a failure of the image to load on the client side,
-      // showing a broken
-      // image instead of blowing up
-      Asset asset = Asset.createBrokenImageAsset(assetID);
+      // The cache file is written in the background, so an asset that was just added may only be
+      // in memory for now. Send that copy if there is one.
+      Asset asset = AssetManager.hasAssetInMemory(assetID) ? AssetManager.getAsset(assetID) : null;
+      if (asset == null || asset.getData() == null || asset.getData().length == 0) {
+        // Sending an empty asset will cause a failure of the image to load on the client side,
+        // showing a broken image instead of blowing up
+        asset = Asset.createBrokenImageAsset(assetID);
+      }
       var msg = PutAssetMsg.newBuilder().setAsset(asset.toDto());
       server.sendMessage(id, Message.newBuilder().setPutAssetMsg(msg).build());
     }
@@ -1144,161 +1098,6 @@ public class ServerMessageHandler implements MessageHandler {
               .addUpdate(TokenUpdateDto.newBuilder().setSetZ(zOrder));
       server.sendMessage(clientId, Message.newBuilder().setUpdateTokenPropertyMsg(msg).build());
     }
-  }
-
-  /**
-   * Register an add-on library with the server's own library manager.
-   *
-   * <p>The server relays this message to the other clients, but it also needs the library itself:
-   * it sends its add-on list to every connecting client during the handshake, and {@code
-   * PersistenceUtil.saveCampaign} writes add-ons from the same manager. A GUI host is a client in
-   * the same JVM, so its own copy covers both; a dedicated server has no client, and without this
-   * its add-on list is permanently empty -- new clients receive no libraries and every save loses
-   * them.
-   *
-   * @param msg the message announcing the added libraries
-   */
-  private void handle(AddAddOnLibraryMsg msg) {
-    for (var lib : msg.getAddOnsList().stream().map(TransferableAddOnLibrary::fromDto).toList()) {
-      AssetManager.getAssetAsynchronously(
-          lib.getAssetKey(),
-          key -> {
-            try {
-              var addOnLibrary =
-                  new AddOnLibraryImporter().importFromAsset(AssetManager.getAsset(key));
-              new LibraryManager().reregisterAddOnLibraryLocally(addOnLibrary);
-              log.info("Registered add-on library {}", lib.getNamespace());
-            } catch (IOException e) {
-              log.error("Could not register add-on library {}", lib.getNamespace(), e);
-            }
-          });
-    }
-  }
-
-  /**
-   * Remove add-on libraries from the server's own library manager.
-   *
-   * @param msg the message naming the namespaces to remove
-   */
-  private void handle(RemoveAddOnLibraryMsg msg) {
-    var libraryManager = new LibraryManager();
-    for (String namespace : msg.getNamespacesList()) {
-      libraryManager.deregisterAddOnLibraryLocally(namespace);
-      log.info("Removed add-on library {}", namespace);
-    }
-  }
-
-  /**
-   * Apply a game data update to the server's own data store.
-   *
-   * <p>The data store lives in a process-wide {@link DataStoreManager} rather than in the campaign,
-   * so when the server is not also a client it must apply these updates itself. Without this the
-   * server's store stays empty, which means saved campaigns lose all game data and clients that
-   * join later receive an empty store in their handshake. {@link
-   * DataStoreManager#getDefaultDataStoreForRemoteUpdate()} is used deliberately: it does not
-   * re-broadcast, because this handler relays the original message itself.
-   *
-   * @param msg the message carrying the whole store
-   */
-  private void handle(UpdateDataStoreMsg msg) {
-    try {
-      var dataStore = new DataStoreManager().getDefaultDataStoreForRemoteUpdate();
-      new GameDataImporter(dataStore).importData(msg.getStore());
-    } catch (ExecutionException | InterruptedException e) {
-      log.error("Could not apply game data store update to the server's data store", e);
-    }
-  }
-
-  /**
-   * Apply a game data namespace update to the server's own data store.
-   *
-   * @param msg the message carrying the namespace
-   * @see #handle(UpdateDataStoreMsg)
-   */
-  private void handle(UpdateDataNamespaceMsg msg) {
-    try {
-      var dataStore = new DataStoreManager().getDefaultDataStoreForRemoteUpdate();
-      new GameDataImporter(dataStore).importData(msg.getData());
-    } catch (ExecutionException | InterruptedException e) {
-      log.error("Could not apply game data namespace update to the server's data store", e);
-    }
-  }
-
-  /**
-   * Apply a single game data value update to the server's own data store.
-   *
-   * @param msg the message carrying the value
-   * @see #handle(UpdateDataStoreMsg)
-   */
-  private void handle(UpdateDataMsg msg) {
-    try {
-      var dataStore = new DataStoreManager().getDefaultDataStoreForRemoteUpdate();
-      // Setting a property requires the namespace to exist. A client creates its namespaces as a
-      // side effect of initializing its add-on libraries, which a server without a display does
-      // not do, so the namespace is created here if it is missing. Creating one that already
-      // exists is a no-op.
-      dataStore.createNamespace(msg.getType(), msg.getNamespace()).get();
-      new GameDataImporter(dataStore).importData(msg.getType(), msg.getNamespace(), msg.getValue());
-    } catch (ExecutionException | InterruptedException e) {
-      log.error(
-          "Could not apply game data update {}:{} to the server's data store",
-          msg.getType(),
-          msg.getNamespace(),
-          e);
-    }
-  }
-
-  /**
-   * Remove a single game data value from the server's own data store.
-   *
-   * @param msg the message naming the value to remove
-   * @see #handle(UpdateDataStoreMsg)
-   */
-  private void handle(RemoveDataMsg msg) {
-    try {
-      new DataStoreManager()
-          .getDefaultDataStoreForRemoteUpdate()
-          .removeProperty(msg.getType(), msg.getNamespace(), msg.getName())
-          .get();
-    } catch (InterruptedException | ExecutionException e) {
-      log.error(
-          "Could not remove game data {}:{}:{} from the server's data store",
-          msg.getType(),
-          msg.getNamespace(),
-          msg.getName(),
-          e);
-    }
-  }
-
-  /**
-   * Clear a game data namespace in the server's own data store.
-   *
-   * @param msg the message naming the namespace to clear
-   * @see #handle(UpdateDataStoreMsg)
-   */
-  private void handle(RemoveDataNamespaceMsg msg) {
-    try {
-      new DataStoreManager()
-          .getDefaultDataStoreForRemoteUpdate()
-          .clearNamespace(msg.getType(), msg.getNamespace())
-          .get();
-    } catch (InterruptedException | ExecutionException e) {
-      log.error(
-          "Could not clear game data namespace {}:{} in the server's data store",
-          msg.getType(),
-          msg.getNamespace(),
-          e);
-    }
-  }
-
-  /**
-   * Clear the server's own game data store.
-   *
-   * @param msg the message, which carries no fields
-   * @see #handle(UpdateDataStoreMsg)
-   */
-  private void handle(RemoveDataStoreMsg msg) {
-    new DataStoreManager().getDefaultDataStoreForRemoteUpdate().clear();
   }
 
   /**

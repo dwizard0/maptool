@@ -225,6 +225,8 @@ public class CampaignPersister {
     // this copy, and must be saved again next time.
     long changes = server.getCampaignChangeCount();
     Campaign campaign = copyOnModelThread();
+    var gameData = server.getGameData().toDto();
+    var addOns = server.getAddOnLibraries().toDto();
     if (campaign == null) {
       log.warn("No campaign to save");
       return;
@@ -234,7 +236,7 @@ public class CampaignPersister {
     File tmp = File.createTempFile("campaign-", ".tmp", dir.toFile());
     long start = System.currentTimeMillis();
     try {
-      PersistenceUtil.saveCampaign(campaign, tmp);
+      PersistenceUtil.saveCampaign(campaign, tmp, gameData, addOns);
       if (keepBackups && target.exists()) {
         File backup =
             new File(

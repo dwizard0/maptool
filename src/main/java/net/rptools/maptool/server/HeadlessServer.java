@@ -40,6 +40,7 @@ import net.rptools.maptool.client.walker.WalkerMetric;
 import net.rptools.maptool.model.Campaign;
 import net.rptools.maptool.model.CampaignFactory;
 import net.rptools.maptool.model.ModelThread;
+import net.rptools.maptool.model.gamedata.DataStoreManager;
 import net.rptools.maptool.model.library.LibraryManager;
 import net.rptools.maptool.model.library.url.LibraryURLStreamHandler;
 import net.rptools.maptool.model.player.DefaultPlayerDatabase;
@@ -223,6 +224,10 @@ public class HeadlessServer {
 
     MapToolServer server =
         new MapToolServer(null, new Campaign(campaign), config, false, policy, playerDb);
+    // The campaign file's game data and add-ons were loaded into this process's stores; the
+    // server keeps, sends and saves its own copies of them.
+    server.getGameData().replace(new DataStoreManager().toDto());
+    server.getAddOnLibraries().replace(new LibraryManager().addOnLibrariesToDto().join());
 
     // Model code resolves tokens and libraries through MapTool.getCampaign(), which reads the
     // static client, not the server. The server took a copy above, so re-point the client at that

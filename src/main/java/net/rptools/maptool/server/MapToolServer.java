@@ -17,6 +17,7 @@ package net.rptools.maptool.server;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Random;
@@ -106,6 +107,12 @@ public class MapToolServer {
   private final ServerObserver serverObserver;
 
   private State currentState;
+
+  /** The server's own copy of the game data, sent to each player who joins. */
+  private final ServerGameData gameData = new ServerGameData();
+
+  /** The server's own list of the campaign's add-on libraries, sent to each player who joins. */
+  private final ServerAddOnLibraries addOnLibraries = new ServerAddOnLibraries();
 
   public MapToolServer(
       @Nullable String id,
@@ -262,7 +269,7 @@ public class MapToolServer {
   }
 
   private void installConnection(Connection conn, Player player) {
-    playerMap.put(conn.getId().toUpperCase(), player);
+    playerMap.put(conn.getId().toUpperCase(Locale.ROOT), player);
 
     conn.addMessageHandler(messageHandler);
     conn.addDisconnectHandler(onConnectionDisconnected);
@@ -323,7 +330,7 @@ public class MapToolServer {
     assetManagerMap.remove(connection.getId());
 
     // Notify everyone else about the disconnection.
-    var player = playerMap.remove(connection.getId().toUpperCase());
+    var player = playerMap.remove(connection.getId().toUpperCase(Locale.ROOT));
     if (player != null) {
       var msg =
           PlayerDisconnectedMsg.newBuilder().setPlayer(player.getTransferablePlayer().toDto());
@@ -383,6 +390,24 @@ public class MapToolServer {
    */
   public long getCampaignChangeCount() {
     return campaignChanges.get();
+  }
+
+  /**
+   * Returns the server's own copy of the game data.
+   *
+   * @return the server's game data.
+   */
+  public ServerGameData getGameData() {
+    return gameData;
+  }
+
+  /**
+   * Returns the server's own list of the campaign's add-on libraries.
+   *
+   * @return the server's add-on libraries.
+   */
+  public ServerAddOnLibraries getAddOnLibraries() {
+    return addOnLibraries;
   }
 
   public Campaign getCampaign() {

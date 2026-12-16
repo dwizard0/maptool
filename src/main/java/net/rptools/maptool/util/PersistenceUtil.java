@@ -32,10 +32,12 @@ import java.text.ParseException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
+import javax.annotation.Nullable;
 import javax.imageio.ImageIO;
 import net.rptools.lib.AwtUtil;
 import net.rptools.lib.CodeTimer;
@@ -71,6 +73,7 @@ import net.rptools.maptool.model.converters.WallTopologyConverter;
 import net.rptools.maptool.model.gamedata.DataStoreManager;
 import net.rptools.maptool.model.gamedata.GameDataImporter;
 import net.rptools.maptool.model.gamedata.proto.DataStoreDto;
+import net.rptools.maptool.model.gamedata.proto.GameDataValueDto;
 import net.rptools.maptool.model.library.LibraryManager;
 import net.rptools.maptool.model.library.addon.AddOnLibrary;
 import net.rptools.maptool.model.library.addon.AddOnLibraryImporter;
@@ -385,6 +388,24 @@ public class PersistenceUtil {
    * @throws IOException If an I/O error occurs during the save process.
    */
   public static void saveCampaign(Campaign campaign, File campaignFile) throws IOException {
+    saveCampaign(campaign, campaignFile, null, null);
+  }
+
+  /**
+   * Saves a campaign with the given game data and add-on libraries, instead of this process's.
+   *
+   * @param campaign the campaign.
+   * @param campaignFile the file to write.
+   * @param gameData the game data to save, or {@code null} for this process's store.
+   * @param addOns the add-on libraries to save, or {@code null} for this process's.
+   * @throws IOException if the file can't be written.
+   */
+  public static void saveCampaign(
+      Campaign campaign,
+      File campaignFile,
+      @Nullable DataStoreDto gameData,
+      @Nullable AddOnLibraryListDto addOns)
+      throws IOException {
     CodeTimer.using(
         "CampaignSave",
         saveTimer -> {
@@ -427,12 +448,12 @@ public class PersistenceUtil {
 
             // Store the Drop In Libraries.
             saveTimer.start("Save Drop In Libraries");
-            saveAddOnLibraries(pakFile);
+            saveAddOnLibraries(pakFile, addOns);
             saveTimer.stop("Save Drop In Libraries");
 
             // Store the Game Data
             saveTimer.start("Save Game Data");
-            saveGameData(pakFile);
+            saveGameData(pakFile, gameData);
             saveTimer.stop("Save Game Data");
 
             try {
@@ -860,8 +881,13 @@ public class PersistenceUtil {
       if (!AssetManager.hasAsset(asset)) {
         AssetManager.putAsset(asset);
       }
-      AddOnLibrary addOnLibrary = new AddOnLibraryImporter().importFromAsset(asset);
-      libraryManager.registerAddOnLibrary(addOnLibrary);
+      try {
+        AddOnLibrary addOnLibrary = new AddOnLibraryImporter().importFromAsset(asset);
+        libraryManager.registerAddOnLibrary(addOnLibrary);
+      } catch (IOException e) {
+        // One broken add-on must not stop the rest of the campaign from loading.
+        MapTool.showError(I18N.getText("library.import.error", libraryNamespace), e);
+      }
     }
   }
 
@@ -871,7 +897,8 @@ public class PersistenceUtil {
    * @param packedFile The packed file to save the add-on libraries to.
    * @throws IOException If an error occurs while saving the add-on libraries.
    */
-  private static void saveAddOnLibraries(PackedFile packedFile) throws IOException {
+  private static void saveAddOnLibraries(
+      PackedFile packedFile, @Nullable AddOnLibraryListDto addOns) throws IOException {
     // remove all drop-in libraries from the packed file first.
     for (String path : packedFile.getPaths()) {
       if (path.startsWith(DROP_IN_LIBRARY_ASSET_DIR) && !path.equals(DROP_IN_LIBRARY_ASSET_DIR)) {
@@ -879,11 +906,13 @@ public class PersistenceUtil {
       }
     }
 
-    AddOnLibraryListDto dto = null;
-    try {
-      dto = new LibraryManager().addOnLibrariesToDto().get();
-    } catch (InterruptedException | ExecutionException e) {
-      throw new IOException(e);
+    AddOnLibraryListDto dto = addOns;
+    if (dto == null) {
+      try {
+        dto = new LibraryManager().addOnLibrariesToDto().get();
+      } catch (InterruptedException | ExecutionException e) {
+        throw new IOException(e);
+      }
     }
     packedFile.putFile(
         DROP_IN_LIBRARY_LIST_FILE,
@@ -911,13 +940,8 @@ public class PersistenceUtil {
     JsonFormat.parser()
         .merge(new InputStreamReader(packedFile.getFileAsInputStream(GAME_DATA_FILE)), builder);
     var dataStoreDto = builder.build();
-
-    try {
-      var dataStore = new DataStoreManager().getDefaultDataStore();
-      new GameDataImporter(dataStore).importData(dataStoreDto);
-    } catch (ExecutionException | InterruptedException e) {
-      throw new IOException(e);
-    }
+    var dataStore = new DataStoreManager().getDefaultDataStore();
+    new GameDataImporter(dataStore).importData(dataStoreDto);
   }
 
   /**
@@ -926,7 +950,8 @@ public class PersistenceUtil {
    * @param packedFile The packed file to save the game data to.
    * @throws IOException If an I/O error occurs while saving the game data.
    */
-  private static void saveGameData(PackedFile packedFile) throws IOException {
+  private static void saveGameData(PackedFile packedFile, @Nullable DataStoreDto gameData)
+      throws IOException {
     // Remove all the game data from the packed file first.
     for (String path : packedFile.getPaths()) {
       if (path.startsWith(GAME_DATA_DIR) && !path.equals(GAME_DATA_DIR)) {
@@ -934,17 +959,26 @@ public class PersistenceUtil {
       }
     }
 
-    try {
+    DataStoreDto dto;
+    Set<MD5Key> assets;
+    if (gameData == null) {
       DataStoreManager dataStoreManager = new DataStoreManager();
-      DataStoreDto dto = dataStoreManager.toDto().get();
-      packedFile.putFile(
-          GAME_DATA_FILE, JsonFormat.printer().print(dto).getBytes(StandardCharsets.UTF_8));
-
-      Set<MD5Key> assets = dataStoreManager.getAssets().get();
-      saveAssets(dataStoreManager.getAssets().get(), packedFile);
-    } catch (ExecutionException | InterruptedException e) {
-      throw new IOException(e);
+      dto = dataStoreManager.toDto();
+      assets = dataStoreManager.getAssets();
+    } else {
+      dto = gameData;
+      assets = new HashSet<>();
+      for (var namespace : dto.getDataList()) {
+        for (var value : namespace.getValuesList()) {
+          if (value.getValueCase() == GameDataValueDto.ValueCase.ASSET_VALUE) {
+            assets.add(new MD5Key(value.getAssetValue()));
+          }
+        }
+      }
     }
+    packedFile.putFile(
+        GAME_DATA_FILE, JsonFormat.printer().print(dto).getBytes(StandardCharsets.UTF_8));
+    saveAssets(assets, packedFile);
   }
 
   /**
