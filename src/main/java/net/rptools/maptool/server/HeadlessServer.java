@@ -40,8 +40,9 @@ import net.rptools.maptool.client.walker.WalkerMetric;
 import net.rptools.maptool.model.Campaign;
 import net.rptools.maptool.model.CampaignFactory;
 import net.rptools.maptool.model.ModelThread;
-import net.rptools.maptool.model.gamedata.DataStoreManager;
+import net.rptools.maptool.model.gamedata.proto.DataStoreDto;
 import net.rptools.maptool.model.library.LibraryManager;
+import net.rptools.maptool.model.library.proto.AddOnLibraryListDto;
 import net.rptools.maptool.model.library.url.LibraryURLStreamHandler;
 import net.rptools.maptool.model.player.DefaultPlayerDatabase;
 import net.rptools.maptool.model.player.PasswordFilePlayerDatabase;
@@ -195,11 +196,21 @@ public class HeadlessServer {
     String campaignPath = System.getProperty("maptool.campaign", "");
 
     Campaign campaign;
+    var gameData = DataStoreDto.getDefaultInstance();
+    var addOns = AddOnLibraryListDto.getDefaultInstance();
     if (campaignPath.isEmpty()) {
       campaign = CampaignFactory.createBasicCampaign();
       log.info("No campaign specified, starting with a basic campaign");
     } else {
-      campaign = PersistenceUtil.loadCampaign(new File(campaignPath)).campaign;
+      // The game data and add-ons go to the server's own copies below, not this process's stores:
+      // the server stores add-ons without running them.
+      var loaded = PersistenceUtil.loadCampaignForServer(new File(campaignPath));
+      if (loaded == null) {
+        throw new IOException("Not a campaign that can be loaded: " + campaignPath);
+      }
+      campaign = loaded.persistedCampaign().campaign;
+      gameData = loaded.gameData();
+      addOns = loaded.addOns();
       log.info("Loaded campaign from {}", campaignPath);
     }
 
@@ -224,10 +235,10 @@ public class HeadlessServer {
 
     MapToolServer server =
         new MapToolServer(null, new Campaign(campaign), config, false, policy, playerDb);
-    // The campaign file's game data and add-ons were loaded into this process's stores; the
-    // server keeps, sends and saves its own copies of them.
-    server.getGameData().replace(new DataStoreManager().toDto());
-    server.getAddOnLibraries().replace(new LibraryManager().addOnLibrariesToDto().join());
+    // The server keeps, sends and saves its own copies of the campaign file's game data and
+    // add-ons.
+    server.getGameData().replace(gameData);
+    server.getAddOnLibraries().replace(addOns);
 
     // Model code resolves tokens and libraries through MapTool.getCampaign(), which reads the
     // static client, not the server. The server took a copy above, so re-point the client at that

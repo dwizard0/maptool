@@ -567,6 +567,39 @@ public class PersistenceUtil {
    * @throws IOException If an I/O error occurs during the loading process.
    */
   public static PersistedCampaign loadCampaign(File campaignFile) throws IOException {
+    var contents = loadCampaign(campaignFile, true);
+    return contents == null ? null : contents.persistedCampaign();
+  }
+
+  /**
+   * What a campaign file holds besides the campaign itself, for a server that keeps its own copies
+   * of the game data and add-on libraries.
+   *
+   * @param persistedCampaign the campaign.
+   * @param gameData the campaign's game data.
+   * @param addOns the campaign's add-on libraries.
+   */
+  public record ServerCampaign(
+      PersistedCampaign persistedCampaign, DataStoreDto gameData, AddOnLibraryListDto addOns) {}
+
+  /**
+   * Loads a campaign for a server that keeps its own copies of the game data and add-on libraries.
+   * Unlike {@link #loadCampaign(File)}, the game data is not imported into this process's data
+   * store and the add-ons are not registered with its library manager. The add-on files and the
+   * assets the game data refers to are put in the asset manager, so that players can fetch them.
+   *
+   * @param campaignFile the campaign file to load.
+   * @return the campaign with its game data and add-ons, or {@code null} if the file is not a valid
+   *     campaign.
+   * @throws IOException if the file can't be read.
+   */
+  public static @Nullable ServerCampaign loadCampaignForServer(File campaignFile)
+      throws IOException {
+    return loadCampaign(campaignFile, false);
+  }
+
+  private static @Nullable ServerCampaign loadCampaign(File campaignFile, boolean intoThisProcess)
+      throws IOException {
     PersistedCampaign persistedCampaign = null;
 
     // Try the new way first
@@ -604,11 +637,17 @@ public class PersistenceUtil {
           zone.optimize();
         }
 
-        new CampaignManager().replaceCampaignData();
-        loadGameData(pakFile);
-        loadAddOnLibraries(pakFile);
+        if (intoThisProcess) {
+          new CampaignManager().replaceCampaignData();
+          loadGameData(pakFile);
+          loadAddOnLibraries(pakFile);
+          return new ServerCampaign(
+              persistedCampaign,
+              DataStoreDto.getDefaultInstance(),
+              AddOnLibraryListDto.getDefaultInstance());
+        }
 
-        return persistedCampaign;
+        return readServerCopies(persistedCampaign, pakFile);
       }
     } catch (OutOfMemoryError oom) {
       MapTool.showError("Out of memory while reading campaign.", oom);
@@ -625,8 +664,17 @@ public class PersistenceUtil {
 
     if (persistedCampaign == null) {
       MapTool.showWarning("PersistenceUtil.warn.campaignNotLoaded");
+      return null;
     }
-    return persistedCampaign;
+    // Read, but something after that failed and was reported. A client keeps what was read; a
+    // server would save over the file without its game data and add-ons, so it gets nothing.
+    if (!intoThisProcess) {
+      return null;
+    }
+    return new ServerCampaign(
+        persistedCampaign,
+        DataStoreDto.getDefaultInstance(),
+        AddOnLibraryListDto.getDefaultInstance());
   }
 
   /**
@@ -863,24 +911,11 @@ public class PersistenceUtil {
    */
   private static void loadAddOnLibraries(PackedFile packedFile) throws IOException {
     var libraryManager = new LibraryManager();
-    if (!packedFile.hasFile(DROP_IN_LIBRARY_LIST_FILE)) {
-      return; // No Libraries to import
-    }
-    var builder = AddOnLibraryListDto.newBuilder();
-    JsonFormat.parser()
-        .merge(
-            new InputStreamReader(packedFile.getFileAsInputStream(DROP_IN_LIBRARY_LIST_FILE)),
-            builder);
-    var listDto = builder.build();
-
-    for (var library : listDto.getLibrariesList()) {
-      String libraryData = DROP_IN_LIBRARY_ASSET_DIR + library.getMd5Hash();
-      byte[] bytes = packedFile.getFileAsInputStream(libraryData).readAllBytes();
-      String libraryNamespace = library.getDetails().getNamespace();
-      Asset asset = Type.MTLIB.getFactory().apply(libraryNamespace, bytes);
-      if (!AssetManager.hasAsset(asset)) {
-        AssetManager.putAsset(asset);
-      }
+    var listDto = readAddOnLibraryList(packedFile);
+    var assets = putAddOnLibraryAssets(packedFile, listDto);
+    for (int i = 0; i < assets.size(); i++) {
+      Asset asset = assets.get(i);
+      String libraryNamespace = listDto.getLibraries(i).getDetails().getNamespace();
       try {
         AddOnLibrary addOnLibrary = new AddOnLibraryImporter().importFromAsset(asset);
         libraryManager.registerAddOnLibrary(addOnLibrary);
@@ -889,6 +924,103 @@ public class PersistenceUtil {
         MapTool.showError(I18N.getText("library.import.error", libraryNamespace), e);
       }
     }
+  }
+
+  /**
+   * Reads a campaign file's game data and add-on libraries for a server, without importing or
+   * registering them here. The add-on files and the assets the game data refers to are put in the
+   * asset manager, so that players can fetch them.
+   *
+   * @param persistedCampaign the campaign read from the file.
+   * @param packedFile the file to read from.
+   * @return the campaign with its game data and add-ons.
+   * @throws IOException if the file can't be read.
+   */
+  static ServerCampaign readServerCopies(PersistedCampaign persistedCampaign, PackedFile packedFile)
+      throws IOException {
+    var gameData = readGameData(packedFile);
+    loadAssets(assetsOf(gameData), packedFile);
+    var addOns = readAddOnLibraryList(packedFile);
+    putAddOnLibraryAssets(packedFile, addOns);
+    return new ServerCampaign(persistedCampaign, gameData, addOns);
+  }
+
+  /**
+   * Reads the list of add-on libraries from the campaign file.
+   *
+   * @param packedFile the file to read from.
+   * @return the list, empty if the file has none.
+   * @throws IOException if the list can't be read.
+   */
+  private static AddOnLibraryListDto readAddOnLibraryList(PackedFile packedFile)
+      throws IOException {
+    if (!packedFile.hasFile(DROP_IN_LIBRARY_LIST_FILE)) {
+      return AddOnLibraryListDto.getDefaultInstance();
+    }
+    var builder = AddOnLibraryListDto.newBuilder();
+    JsonFormat.parser()
+        .merge(
+            new InputStreamReader(packedFile.getFileAsInputStream(DROP_IN_LIBRARY_LIST_FILE)),
+            builder);
+    return builder.build();
+  }
+
+  /**
+   * Puts each listed add-on library's file from the campaign file in the asset manager.
+   *
+   * @param packedFile the file to read from.
+   * @param listDto the add-on libraries.
+   * @return each library's asset, in the order of the list.
+   * @throws IOException if a library's file can't be read.
+   */
+  private static List<Asset> putAddOnLibraryAssets(
+      PackedFile packedFile, AddOnLibraryListDto listDto) throws IOException {
+    var assets = new ArrayList<Asset>();
+    for (var library : listDto.getLibrariesList()) {
+      String libraryData = DROP_IN_LIBRARY_ASSET_DIR + library.getMd5Hash();
+      byte[] bytes = packedFile.getFileAsInputStream(libraryData).readAllBytes();
+      Asset asset = Type.MTLIB.getFactory().apply(library.getDetails().getNamespace(), bytes);
+      if (!AssetManager.hasAsset(asset)) {
+        AssetManager.putAsset(asset);
+      }
+      assets.add(asset);
+    }
+    return assets;
+  }
+
+  /**
+   * Reads the game data from the campaign file.
+   *
+   * @param packedFile the file to read from.
+   * @return the game data, empty if the file has none.
+   * @throws IOException if the game data can't be read.
+   */
+  private static DataStoreDto readGameData(PackedFile packedFile) throws IOException {
+    if (!packedFile.hasFile(GAME_DATA_FILE)) {
+      return DataStoreDto.getDefaultInstance();
+    }
+    var builder = DataStoreDto.newBuilder();
+    JsonFormat.parser()
+        .merge(new InputStreamReader(packedFile.getFileAsInputStream(GAME_DATA_FILE)), builder);
+    return builder.build();
+  }
+
+  /**
+   * Returns the assets that asset-valued game data refers to.
+   *
+   * @param gameData the game data.
+   * @return the assets' ids.
+   */
+  private static Set<MD5Key> assetsOf(DataStoreDto gameData) {
+    var assets = new HashSet<MD5Key>();
+    for (var namespace : gameData.getDataList()) {
+      for (var value : namespace.getValuesList()) {
+        if (value.getValueCase() == GameDataValueDto.ValueCase.ASSET_VALUE) {
+          assets.add(new MD5Key(value.getAssetValue()));
+        }
+      }
+    }
+    return assets;
   }
 
   /**
@@ -936,10 +1068,7 @@ public class PersistenceUtil {
       return; // No game data to import
     }
 
-    var builder = DataStoreDto.newBuilder();
-    JsonFormat.parser()
-        .merge(new InputStreamReader(packedFile.getFileAsInputStream(GAME_DATA_FILE)), builder);
-    var dataStoreDto = builder.build();
+    var dataStoreDto = readGameData(packedFile);
     var dataStore = new DataStoreManager().getDefaultDataStore();
     new GameDataImporter(dataStore).importData(dataStoreDto);
   }
@@ -967,14 +1096,7 @@ public class PersistenceUtil {
       assets = dataStoreManager.getAssets();
     } else {
       dto = gameData;
-      assets = new HashSet<>();
-      for (var namespace : dto.getDataList()) {
-        for (var value : namespace.getValuesList()) {
-          if (value.getValueCase() == GameDataValueDto.ValueCase.ASSET_VALUE) {
-            assets.add(new MD5Key(value.getAssetValue()));
-          }
-        }
-      }
+      assets = assetsOf(gameData);
     }
     packedFile.putFile(
         GAME_DATA_FILE, JsonFormat.printer().print(dto).getBytes(StandardCharsets.UTF_8));
