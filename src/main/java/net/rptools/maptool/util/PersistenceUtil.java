@@ -36,7 +36,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ExecutionException;
 import javax.annotation.Nullable;
 import javax.imageio.ImageIO;
 import net.rptools.lib.AwtUtil;
@@ -1006,24 +1005,6 @@ public class PersistenceUtil {
   }
 
   /**
-   * Returns the assets that asset-valued game data refers to.
-   *
-   * @param gameData the game data.
-   * @return the assets' ids.
-   */
-  private static Set<MD5Key> assetsOf(DataStoreDto gameData) {
-    var assets = new HashSet<MD5Key>();
-    for (var namespace : gameData.getDataList()) {
-      for (var value : namespace.getValuesList()) {
-        if (value.getValueCase() == GameDataValueDto.ValueCase.ASSET_VALUE) {
-          assets.add(new MD5Key(value.getAssetValue()));
-        }
-      }
-    }
-    return assets;
-  }
-
-  /**
    * Saves the add-on libraries to the provided packed file.
    *
    * @param packedFile The packed file to save the add-on libraries to.
@@ -1038,14 +1019,7 @@ public class PersistenceUtil {
       }
     }
 
-    AddOnLibraryListDto dto = addOns;
-    if (dto == null) {
-      try {
-        dto = new LibraryManager().addOnLibrariesToDto().get();
-      } catch (InterruptedException | ExecutionException e) {
-        throw new IOException(e);
-      }
-    }
+    AddOnLibraryListDto dto = addOns != null ? addOns : new LibraryManager().addOnLibrariesToDto();
     packedFile.putFile(
         DROP_IN_LIBRARY_LIST_FILE,
         JsonFormat.printer().print(dto).getBytes(StandardCharsets.UTF_8));
@@ -1069,8 +1043,31 @@ public class PersistenceUtil {
     }
 
     var dataStoreDto = readGameData(packedFile);
+    // The assets that asset-valued game data refers to are saved in the file with it, but they
+    // aren't among the campaign's own assets loaded above. Without them here, importing a value
+    // asks the server for its asset, and on a machine that has never seen it the value gets the
+    // empty broken-image asset instead, which the next save writes over the real one.
+    loadAssets(assetsOf(dataStoreDto), packedFile);
     var dataStore = new DataStoreManager().getDefaultDataStore();
     new GameDataImporter(dataStore).importData(dataStoreDto);
+  }
+
+  /**
+   * Returns the assets that asset-valued game data refers to.
+   *
+   * @param gameData the game data.
+   * @return the assets' ids.
+   */
+  private static Set<MD5Key> assetsOf(DataStoreDto gameData) {
+    var assets = new HashSet<MD5Key>();
+    for (var namespace : gameData.getDataList()) {
+      for (var value : namespace.getValuesList()) {
+        if (value.getValueCase() == GameDataValueDto.ValueCase.ASSET_VALUE) {
+          assets.add(new MD5Key(value.getAssetValue()));
+        }
+      }
+    }
+    return assets;
   }
 
   /**
