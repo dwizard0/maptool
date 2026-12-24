@@ -97,7 +97,7 @@ public class MapToolClient {
       PlayerDatabase playerDatabase,
       PublicPrivateKeyStore keyStore) {
     this.localServer = localServer;
-    this.campaign = campaign;
+    attachCampaign(campaign);
     this.player = player;
     this.playerDatabase = playerDatabase;
     this.playerList = new ArrayList<>();
@@ -351,7 +351,23 @@ public class MapToolClient {
   }
 
   public void setCampaign(Campaign campaign) {
+    attachCampaign(campaign);
+  }
+
+  /**
+   * Makes the campaign this client's, and sends its events to the main bus, where the client's UI
+   * listens. The campaign it replaces goes back to its own bus.
+   *
+   * @param campaign the campaign.
+   */
+  private void attachCampaign(Campaign campaign) {
+    if (this.campaign != null && this.campaign != campaign) {
+      this.campaign.getEvents().detach();
+    }
     this.campaign = campaign;
+    if (campaign != null) {
+      campaign.getEvents().attachTo(new MapToolEventBus().getMainEventBus());
+    }
   }
 
   private void onDisconnect(Connection connection) {

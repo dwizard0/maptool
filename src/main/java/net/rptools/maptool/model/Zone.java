@@ -34,7 +34,6 @@ import net.rptools.maptool.client.ui.MapToolFrame;
 import net.rptools.maptool.client.ui.zone.PlayerView;
 import net.rptools.maptool.client.ui.zone.ZoneView;
 import net.rptools.maptool.client.ui.zone.renderer.ZoneRenderer;
-import net.rptools.maptool.events.MapToolEventBus;
 import net.rptools.maptool.language.I18N;
 import net.rptools.maptool.model.InitiativeList.TokenInitiative;
 import net.rptools.maptool.model.Token.TerrainModifierOperation;
@@ -490,6 +489,9 @@ public class Zone {
   private DrawablePaint fogPaint;
   private transient UndoPerZone undo;
 
+  /** The campaign this zone belongs to, which its events are sent through. */
+  private transient @Nullable Campaign campaign;
+
   // region Topology masks
 
   /**
@@ -604,7 +606,7 @@ public class Zone {
 
   public void setLightingStyle(LightingStyle lightingStyle) {
     this.lightingStyle = lightingStyle;
-    new MapToolEventBus().getMainEventBus().post(new ZoneLightingChanged(this));
+    postEvent(new ZoneLightingChanged(this));
   }
 
   public TokenSelection getTokenSelection() {
@@ -859,8 +861,7 @@ public class Zone {
     this.grid = grid;
     grid.setZone(this);
     // invoke later to prevent firing with null zone during initialisation
-    ModelThread.invokeLater(
-        () -> new MapToolEventBus().getMainEventBus().post(new GridChanged(this)));
+    ModelThread.invokeLater(() -> postEvent(new GridChanged(this)));
   }
 
   public Grid getGrid() {
@@ -878,9 +879,7 @@ public class Zone {
   // region Map image
 
   private void boardChanged() {
-    new MapToolEventBus()
-        .getMainEventBus()
-        .post(new BoardChanged(this, mapAsset, boardPosition, imageScaleX, imageScaleY));
+    postEvent(new BoardChanged(this, mapAsset, boardPosition, imageScaleX, imageScaleY));
   }
 
   public void setBoard(MD5Key asset, Point position, float scaleX, float scaleY) {
@@ -1111,7 +1110,7 @@ public class Zone {
 
   public void replaceWalls(WallTopology walls) {
     this.walls = walls;
-    new MapToolEventBus().getMainEventBus().post(new WallTopologyChanged(this));
+    postEvent(new WallTopologyChanged(this));
   }
 
   public void updateWall(Wall wall) {
@@ -1121,7 +1120,7 @@ public class Zone {
         existing -> {
           existing.setData(wall.data());
 
-          new MapToolEventBus().getMainEventBus().post(new WallTopologyChanged(this));
+          postEvent(new WallTopologyChanged(this));
         },
         () -> {
           log.warn("Could not find wall [{}, {}] for updating", wall.from(), wall.to());
@@ -1160,12 +1159,12 @@ public class Zone {
       topology.add(area);
     }
 
-    new MapToolEventBus().getMainEventBus().post(new MaskTopologyChanged(this));
+    postEvent(new MaskTopologyChanged(this));
   }
 
   /** Fire the event {@link MaskTopologyChanged}. */
   public void tokenMaskTopologyChanged(Collection<TopologyType> types) {
-    new MapToolEventBus().getMainEventBus().post(new MaskTopologyChanged(this));
+    postEvent(new MaskTopologyChanged(this));
   }
 
   public Map<TopologyType, List<Area>> getTokenMaskTopologies(@Nullable GUID excluding) {
@@ -1195,9 +1194,7 @@ public class Zone {
    * @param token the token that changed
    */
   public void tokenChanged(Token token) {
-    new MapToolEventBus()
-        .getMainEventBus()
-        .post(new TokensChanged(this, Collections.singletonList(token)));
+    postEvent(new TokensChanged(this, Collections.singletonList(token)));
   }
 
   /**
@@ -1206,7 +1203,7 @@ public class Zone {
    * @param token the token that had its macro changed
    */
   public void tokenMacroChanged(Token token) {
-    new MapToolEventBus().getMainEventBus().post(new TokenMacroChanged(token));
+    postEvent(new TokenMacroChanged(token));
   }
 
   /**
@@ -1215,15 +1212,15 @@ public class Zone {
    * @param token the token that had its panel appearance changed
    */
   public void tokenPanelChanged(Token token) {
-    new MapToolEventBus().getMainEventBus().post(new TokenPanelChanged(token));
+    postEvent(new TokenPanelChanged(token));
   }
 
   public void lightsChanged() {
-    new MapToolEventBus().getMainEventBus().post(new LightsChanged(this));
+    postEvent(new LightsChanged(this));
   }
 
   public void fogChanged() {
-    new MapToolEventBus().getMainEventBus().post(new FogChanged(this));
+    postEvent(new FogChanged(this));
   }
 
   /**
@@ -1510,9 +1507,9 @@ public class Zone {
     labels.put(label.getId(), label);
 
     if (newLabel) {
-      new MapToolEventBus().getMainEventBus().post(new LabelAdded(label));
+      postEvent(new LabelAdded(label));
     } else {
-      new MapToolEventBus().getMainEventBus().post(new LabelChanged(label));
+      postEvent(new LabelChanged(label));
     }
   }
 
@@ -1523,7 +1520,7 @@ public class Zone {
   public void removeLabel(GUID labelId) {
     Label label = labels.remove(labelId);
     if (label != null) {
-      new MapToolEventBus().getMainEventBus().post(new LabelRemoved(label));
+      postEvent(new LabelRemoved(label));
     }
   }
 
@@ -1533,7 +1530,7 @@ public class Zone {
 
   public void addDrawable(DrawnElement drawnElement) {
     drawablesByLayer.get(drawnElement.getDrawable().getLayer()).add(drawnElement);
-    new MapToolEventBus().getMainEventBus().post(new DrawableAdded(this, drawnElement));
+    postEvent(new DrawableAdded(this, drawnElement));
   }
 
   public void updateDrawable(DrawnElement drawnElement, Pen pen) {
@@ -1545,14 +1542,14 @@ public class Zone {
         break;
       }
     }
-    new MapToolEventBus().getMainEventBus().post(new DrawableAdded(this, drawnElement));
+    postEvent(new DrawableAdded(this, drawnElement));
   }
 
   public void addDrawableRear(DrawnElement drawnElement) {
     // Since the list is drawn in order
     // items that are drawn first are at the "back"
     drawablesByLayer.get(drawnElement.getDrawable().getLayer()).addFirst(drawnElement);
-    new MapToolEventBus().getMainEventBus().post(new DrawableAdded(this, drawnElement));
+    postEvent(new DrawableAdded(this, drawnElement));
   }
 
   public List<DrawnElement> getDrawnElements(Zone.Layer layer) {
@@ -1574,7 +1571,7 @@ public class Zone {
       DrawnElement drawable = i.next();
       if (drawable.getDrawable().getId().equals(drawableId)) {
         i.remove();
-        new MapToolEventBus().getMainEventBus().post(new DrawableRemoved(this, drawable));
+        postEvent(new DrawableRemoved(this, drawable));
         return;
       }
       if (drawable.getDrawable() instanceof DrawablesGroup) {
@@ -1591,7 +1588,7 @@ public class Zone {
     undo.clear(); // clears the *entire* undo queue, but finer grained control isn't available
 
     for (final var drawable : copy) {
-      new MapToolEventBus().getMainEventBus().post(new DrawableRemoved(this, drawable));
+      postEvent(new DrawableRemoved(this, drawable));
     }
   }
 
@@ -1638,13 +1635,9 @@ public class Zone {
     tokenOrderedList.sort(TOKEN_Z_ORDER_COMPARATOR);
 
     if (newToken) {
-      new MapToolEventBus()
-          .getMainEventBus()
-          .post(new TokensAdded(this, Collections.singletonList(token)));
+      postEvent(new TokensAdded(this, Collections.singletonList(token)));
     } else {
-      new MapToolEventBus()
-          .getMainEventBus()
-          .post(new TokensChanged(this, Collections.singletonList(token)));
+      postEvent(new TokensChanged(this, Collections.singletonList(token)));
     }
   }
 
@@ -1655,7 +1648,7 @@ public class Zone {
    */
   public void editToken(Token token) {
     putToken(token);
-    new MapToolEventBus().getMainEventBus().post(new TokenEdited(this, token));
+    postEvent(new TokenEdited(this, token));
   }
 
   /**
@@ -1688,10 +1681,10 @@ public class Zone {
     tokenOrderedList.sort(TOKEN_Z_ORDER_COMPARATOR);
 
     if (!addedTokens.isEmpty()) {
-      new MapToolEventBus().getMainEventBus().post(new TokensAdded(this, addedTokens));
+      postEvent(new TokensAdded(this, addedTokens));
     }
     if (!changedTokens.isEmpty()) {
-      new MapToolEventBus().getMainEventBus().post(new TokensChanged(this, changedTokens));
+      postEvent(new TokensChanged(this, changedTokens));
     }
   }
 
@@ -1706,9 +1699,7 @@ public class Zone {
       token.setZone(null);
 
       tokenOrderedList.remove(token);
-      new MapToolEventBus()
-          .getMainEventBus()
-          .post(new TokensRemoved(this, Collections.singletonList(token)));
+      postEvent(new TokensRemoved(this, Collections.singletonList(token)));
     }
   }
 
@@ -1730,7 +1721,7 @@ public class Zone {
         }
       }
       if (!removedTokens.isEmpty()) {
-        new MapToolEventBus().getMainEventBus().post(new TokensRemoved(this, removedTokens));
+        postEvent(new TokensRemoved(this, removedTokens));
       }
     }
   }
@@ -2133,7 +2124,7 @@ public class Zone {
    */
   public void setInitiativeList(InitiativeList initiativeList) {
     this.initiativeList = initiativeList;
-    new MapToolEventBus().getMainEventBus().post(new InitiativeListChanged(initiativeList));
+    postEvent(new InitiativeListChanged(initiativeList));
   }
 
   public void optimize() {
@@ -2196,6 +2187,38 @@ public class Zone {
   ////
   // Backward compatibility
   @SuppressWarnings("ConstantConditions")
+  /**
+   * Returns the campaign this zone belongs to.
+   *
+   * @return the campaign, or {@code null} while the zone belongs to none.
+   */
+  public @Nullable Campaign getCampaign() {
+    return campaign;
+  }
+
+  /**
+   * Sets the campaign this zone belongs to. Called by {@link Campaign}.
+   *
+   * @param campaign the campaign, or {@code null}.
+   */
+  void setCampaign(@Nullable Campaign campaign) {
+    this.campaign = campaign;
+  }
+
+  /**
+   * Sends an event through the zone's campaign. A zone that belongs to no campaign yet (one being
+   * built or copied) has nobody to tell, so the event is dropped. Whoever puts the zone in a
+   * campaign announces it then.
+   *
+   * @param event the event.
+   */
+  void postEvent(Object event) {
+    var owner = campaign;
+    if (owner != null) {
+      owner.getEvents().post(event);
+    }
+  }
+
   protected Object readResolve() {
     if (tokenVisionDistance == 0) {
       // 1.3b19

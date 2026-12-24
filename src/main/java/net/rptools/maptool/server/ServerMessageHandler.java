@@ -27,7 +27,6 @@ import net.rptools.maptool.client.ClientMessageHandler;
 import net.rptools.maptool.client.MapTool;
 import net.rptools.maptool.client.ServerCommandClientImpl;
 import net.rptools.maptool.common.MapToolConstants;
-import net.rptools.maptool.events.MapToolEventBus;
 import net.rptools.maptool.model.*;
 import net.rptools.maptool.model.InitiativeList.TokenInitiative;
 import net.rptools.maptool.model.Zone.VisionType;
@@ -644,10 +643,8 @@ public class ServerMessageHandler implements MessageHandler {
           }
 
           // Now we have fire off adding the tokens in the zone
-          new MapToolEventBus()
-              .getMainEventBus()
-              .post(new TokensRemoved(zone, zone.getAllTokens()));
-          new MapToolEventBus().getMainEventBus().post(new ZoneRemoved(zone));
+          server.getCampaign().getEvents().post(new TokensRemoved(zone, zone.getAllTokens()));
+          server.getCampaign().getEvents().post(new ZoneRemoved(zone));
         });
   }
 
@@ -693,8 +690,8 @@ public class ServerMessageHandler implements MessageHandler {
           server.getCampaign().putZone(zone);
 
           // Now we have fire off adding the tokens in the zone
-          new MapToolEventBus().getMainEventBus().post(new ZoneAdded(zone));
-          new MapToolEventBus().getMainEventBus().post(new TokensAdded(zone, zone.getAllTokens()));
+          server.getCampaign().getEvents().post(new ZoneAdded(zone));
+          server.getCampaign().getEvents().post(new TokensAdded(zone, zone.getAllTokens()));
         });
   }
 

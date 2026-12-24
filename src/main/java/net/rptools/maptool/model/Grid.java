@@ -31,7 +31,6 @@ import net.rptools.maptool.client.MapTool;
 import net.rptools.maptool.client.tool.PointerTool;
 import net.rptools.maptool.client.walker.WalkerMetric;
 import net.rptools.maptool.client.walker.ZoneWalker;
-import net.rptools.maptool.events.MapToolEventBus;
 import net.rptools.maptool.model.zones.GridChanged;
 import net.rptools.maptool.server.proto.GridDto;
 import net.rptools.maptool.util.GraphicsUtil;
@@ -566,7 +565,11 @@ public abstract class Grid implements Cloneable {
 
   private void fireGridChanged() {
     getGridShapeCache().clear();
-    new MapToolEventBus().getMainEventBus().post(new GridChanged(getZone()));
+    // A grid that isn't on a map yet has nobody to tell.
+    var zone = getZone();
+    if (zone != null) {
+      zone.postEvent(new GridChanged(zone));
+    }
   }
 
   /**

@@ -59,6 +59,9 @@ public class Campaign implements Serializable {
   private @Nonnull CampaignProperties campaignProperties = new CampaignProperties();
   private transient boolean isBeingSerialized;
 
+  /** Where the campaign's model sends its events. */
+  private transient CampaignEvents events = new CampaignEvents();
+
   // campaign macro button properties. these are saved along with the campaign.
   // as of 1.3b32
   private List<MacroButtonProperties> macroButtonProperties;
@@ -117,6 +120,10 @@ public class Campaign implements Serializable {
 
   @Serial
   private Object readResolve() {
+    events = new CampaignEvents();
+    synchronized (zones) {
+      zones.values().forEach(z -> z.setCampaign(this));
+    }
     if (exportSettings == null) {
       exportSettings = new HashMap<>();
     }
@@ -171,6 +178,7 @@ public class Campaign implements Serializable {
     for (Entry<GUID, Zone> entry : zonesToCopy.entrySet()) {
       Zone copy = new Zone(entry.getValue(), true);
       zones.put(copy.getId(), copy);
+      copy.setCampaign(this);
     }
     campaignProperties = new CampaignProperties(campaign.campaignProperties);
     macroButtonProperties =
@@ -392,10 +400,32 @@ public class Campaign implements Serializable {
    */
   public void putZone(Zone zone) {
     zones.put(zone.getId(), zone);
+    zone.setCampaign(this);
   }
 
   public void removeAllZones() {
+    synchronized (zones) {
+      zones.values().forEach(z -> unlink(z));
+    }
     zones.clear();
+  }
+
+  private void unlink(@Nullable Zone zone) {
+    if (zone != null && zone.getCampaign() == this) {
+      zone.setCampaign(null);
+    }
+  }
+
+  /**
+   * Returns where the campaign's model sends its events.
+   *
+   * @return the campaign's events.
+   */
+  public CampaignEvents getEvents() {
+    if (events == null) {
+      events = new CampaignEvents();
+    }
+    return events;
   }
 
   /**
@@ -405,7 +435,9 @@ public class Campaign implements Serializable {
    * @return The zone that was removed, or {@code null} if none was.
    */
   public @Nullable Zone removeZone(GUID id) {
-    return zones.remove(id);
+    var removed = zones.remove(id);
+    unlink(removed);
+    return removed;
   }
 
   public boolean containsAsset(Asset asset) {
@@ -727,7 +759,11 @@ public class Campaign implements Serializable {
             .map(MacroButtonProperties::fromDto)
             .collect(Collectors.toList());
     var zoneList = dto.getZonesList().stream().map(Zone::fromDto).toList();
-    zoneList.forEach(z -> campaign.zones.put(z.getId(), z));
+    zoneList.forEach(
+        z -> {
+          campaign.zones.put(z.getId(), z);
+          z.setCampaign(campaign);
+        });
     return campaign;
   }
 

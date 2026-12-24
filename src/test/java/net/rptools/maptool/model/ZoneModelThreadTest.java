@@ -43,6 +43,14 @@ public class ZoneModelThreadTest {
   void aNewGridIsAnnouncedOnTheDedicatedModelThread() throws Exception {
     ModelThread.useDedicatedThread();
     Zone zone = ModelThread.invokeAndWait(Zone::new);
+    // A zone's events go through its campaign, so put it in one attached to the main bus.
+    var campaign = new Campaign();
+    campaign.getEvents().attachTo(new MapToolEventBus().getMainEventBus());
+    ModelThread.invokeAndWait(
+        () -> {
+          campaign.putZone(zone);
+          return null;
+        });
 
     var announced = new CompletableFuture<String>();
     subscriber =

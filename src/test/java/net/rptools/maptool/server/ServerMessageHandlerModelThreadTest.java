@@ -20,7 +20,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import com.google.common.eventbus.Subscribe;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import net.rptools.maptool.events.MapToolEventBus;
 import net.rptools.maptool.model.Campaign;
 import net.rptools.maptool.model.Label;
 import net.rptools.maptool.model.ModelThread;
@@ -44,9 +43,6 @@ public class ServerMessageHandlerModelThreadTest {
 
   @AfterEach
   void cleanUp() throws Exception {
-    if (subscriber != null) {
-      new MapToolEventBus().getMainEventBus().unregister(subscriber);
-    }
     ModelThreadTestAccess.useEventDispatchThread();
   }
 
@@ -71,7 +67,8 @@ public class ServerMessageHandlerModelThreadTest {
             addedOn.complete(Thread.currentThread().getName());
           }
         };
-    new MapToolEventBus().getMainEventBus().register(subscriber);
+    // The server's campaign isn't attached to the main bus, so its events go to its own bus.
+    server.getCampaign().getEvents().getOwnBus().register(subscriber);
 
     Zone zone = ZoneFactory.createZone();
     var msg =
@@ -108,7 +105,7 @@ public class ServerMessageHandlerModelThreadTest {
             removedOn.complete(Thread.currentThread().getName());
           }
         };
-    new MapToolEventBus().getMainEventBus().register(subscriber);
+    server.getCampaign().getEvents().getOwnBus().register(subscriber);
 
     var msg =
         Message.newBuilder()
