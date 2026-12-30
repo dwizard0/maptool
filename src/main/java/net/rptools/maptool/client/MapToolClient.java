@@ -34,6 +34,7 @@ import net.rptools.maptool.events.MapToolEventBus;
 import net.rptools.maptool.language.I18N;
 import net.rptools.maptool.model.Campaign;
 import net.rptools.maptool.model.CampaignFactory;
+import net.rptools.maptool.model.ModelThread;
 import net.rptools.maptool.model.Zone;
 import net.rptools.maptool.model.campaign.CampaignManager;
 import net.rptools.maptool.model.player.LocalPlayer;
@@ -350,7 +351,13 @@ public class MapToolClient {
     return this.campaign;
   }
 
+  /**
+   * Makes the given campaign this client's campaign. Call this on the model thread.
+   *
+   * @param campaign the campaign.
+   */
   public void setCampaign(Campaign campaign) {
+    ModelThread.checkModelThread();
     this.campaign = campaign;
   }
 

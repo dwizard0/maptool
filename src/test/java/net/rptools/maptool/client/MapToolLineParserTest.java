@@ -23,6 +23,7 @@ import net.rptools.dicelib.expression.Result;
 import net.rptools.maptool.client.macro.MacroLocationFactory;
 import net.rptools.maptool.model.CampaignFactory;
 import net.rptools.maptool.model.MacroButtonProperties;
+import net.rptools.maptool.model.ModelThread;
 import net.rptools.maptool.model.Token;
 import net.rptools.parser.ParserException;
 import org.junit.jupiter.api.Test;
@@ -115,9 +116,14 @@ public class MapToolLineParserTest {
   }
 
   @Test
-  public void testMacroChangesTokenProperty() throws ParserException {
+  public void testMacroChangesTokenProperty() throws Exception {
     // We need the campaign to have the "Strength" property defined.
-    MapTool.getClient().setCampaign(CampaignFactory.createBasicCampaign());
+    var campaign = CampaignFactory.createBasicCampaign();
+    ModelThread.invokeAndWait(
+        () -> {
+          MapTool.getClient().setCampaign(campaign);
+          return null;
+        });
 
     Token token = new Token();
     token.setProperty("Strength", "1");

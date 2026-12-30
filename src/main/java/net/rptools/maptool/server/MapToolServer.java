@@ -42,6 +42,7 @@ import net.rptools.maptool.client.ui.StaticMessageDialog;
 import net.rptools.maptool.language.I18N;
 import net.rptools.maptool.model.Campaign;
 import net.rptools.maptool.model.GUID;
+import net.rptools.maptool.model.ModelThread;
 import net.rptools.maptool.model.TextMessage;
 import net.rptools.maptool.model.player.Player;
 import net.rptools.maptool.model.player.ServerSidePlayerDatabase;
@@ -339,7 +340,13 @@ public class MapToolServer {
     }
   }
 
+  /**
+   * Replaces the server's campaign. Call this on the model thread.
+   *
+   * @param campaign the new campaign; {@code null} gives an empty one.
+   */
   public void setCampaign(Campaign campaign) {
+    ModelThread.checkModelThread();
     // Don't allow null campaigns, but allow the campaign to be cleared out
     if (campaign == null) {
       campaign = new Campaign();
@@ -365,7 +372,14 @@ public class MapToolServer {
     return addOnLibraries;
   }
 
+  /**
+   * Returns the server's own copy of the campaign. Use it only on the model thread, where the
+   * server applies every change to it.
+   *
+   * @return the server's campaign.
+   */
   public Campaign getCampaign() {
+    ModelThread.checkModelThread();
     return campaign;
   }
 
