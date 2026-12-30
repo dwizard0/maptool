@@ -194,4 +194,29 @@ public class CampaignEventsTest {
     assertSame(received, zone.getCampaign());
     assertEquals(1, receivedOwn.tokensAdded(zone).size());
   }
+
+  /** Throws on every event it gets. */
+  public static class Thrower {
+    @Subscribe
+    public void any(Object event) {
+      throw new IllegalStateException("subscriber failure");
+    }
+  }
+
+  @Test
+  void aSubscriberThatThrowsStopsNeitherTheEventNorTheNextOne() throws Exception {
+    var campaign = new Campaign();
+    var zone = zone();
+    campaign.putZone(zone);
+    var bus = new EventBus("main");
+    // Registered first, so it gets each event before the recorder does.
+    bus.register(new Thrower());
+    var main = listen(bus);
+    campaign.getEvents().attachTo(bus);
+
+    zone.putToken(token());
+    zone.putToken(token());
+
+    assertEquals(2, main.tokensAdded(zone).size());
+  }
 }
