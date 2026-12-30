@@ -89,6 +89,14 @@ public class HeadlessServer {
       LogManager.shutdown();
       System.exit(1);
     }
+    // Wait here, not in run(): while run() is on the stack, everything it read from the campaign
+    // file stays reachable, including the game data, which the server has already copied and
+    // which can be hundreds of megabytes.
+    try {
+      new CountDownLatch(1).await();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
   }
 
   private static void run(String[] args) throws Exception {
@@ -291,8 +299,6 @@ public class HeadlessServer {
     if (stopClaim != null) {
       log.info("To stop this server cleanly: MapTool {}:{}", HeadlessStop.ARGUMENT, settingsFile);
     }
-
-    new CountDownLatch(1).await();
   }
 
   private HeadlessServer() {}
