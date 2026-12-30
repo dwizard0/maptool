@@ -1068,22 +1068,28 @@ public class ClientMessageHandler implements MessageHandler {
     var zoneGUID = GUID.valueOf(updatePlayerStatusMsg.getZoneGuid());
     var loaded = updatePlayerStatusMsg.getLoaded();
 
-    Player player =
-        client.getPlayerList().stream()
-            .filter(x -> x.getName().equals(playerName))
-            .findFirst()
-            .orElse(null);
+    // Players are added and removed on the event dispatch thread, and the status bar that hears
+    // about the change updates the screen, so the change is made there too. That also keeps it
+    // after the message that added the player.
+    EventQueue.invokeLater(
+        () -> {
+          Player player =
+              client.getPlayerList().stream()
+                  .filter(x -> x.getName().equals(playerName))
+                  .findFirst()
+                  .orElse(null);
 
-    if (player == null) {
-      log.warn("UpdatePlayerStatusMsg failed. No player with name: '" + playerName + "'");
-      return;
-    }
+          if (player == null) {
+            log.warn("UpdatePlayerStatusMsg failed. No player with name: '" + playerName + "'");
+            return;
+          }
 
-    player.setZoneId(zoneGUID);
-    player.setLoaded(loaded);
+          player.setZoneId(zoneGUID);
+          player.setLoaded(loaded);
 
-    final var eventBus = new MapToolEventBus().getMainEventBus();
-    eventBus.post(new PlayerStatusChanged(player));
+          final var eventBus = new MapToolEventBus().getMainEventBus();
+          eventBus.post(new PlayerStatusChanged(player));
+        });
   }
 
   private void handle(SetWallTopologyMsg setWallTopologyMsg) {
