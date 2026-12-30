@@ -379,10 +379,10 @@ public class ServerMessageHandler implements MessageHandler {
         () -> {
           if (msg.hasList()) {
             var list = InitiativeList.fromDto(msg.getList());
-            if (list.getZone() == null) {
-              return;
-            }
-            Zone zone = server.getCampaign().getZone(list.getZone().getId());
+            // Look the map up in the server's campaign. Asking the list for its map would
+            // find it through the client's campaign instead.
+            var zoneId = list.getZoneId();
+            Zone zone = zoneId == null ? null : server.getCampaign().getZone(zoneId);
             if (zone != null) {
               zone.setInitiativeList(list);
             }

@@ -2132,6 +2132,7 @@ public class Zone {
    * @param initiativeList Setter for the initiativeList
    */
   public void setInitiativeList(InitiativeList initiativeList) {
+    initiativeList.setZone(this);
     this.initiativeList = initiativeList;
     new MapToolEventBus().getMainEventBus().post(new InitiativeListChanged(initiativeList));
   }
@@ -2211,6 +2212,9 @@ public class Zone {
     grid.setZone(this);
     for (var token : tokenMap.values()) {
       token.setZone(this);
+    }
+    if (initiativeList != null) {
+      initiativeList.setZone(this);
     }
 
     // 1.3b76 -> 1.3b77
@@ -2408,6 +2412,7 @@ public class Zone {
                 zone.exposedAreaMeta.put(
                     GUID.valueOf(id), new ExposedAreaMetaData(Mapper.map(area))));
     zone.initiativeList = InitiativeList.fromDto(dto.getInitiative());
+    zone.initiativeList.setZone(zone);
     zone.exposedArea = Mapper.map(dto.getExposedArea());
     zone.hasFog = dto.getHasFog();
     zone.fogPaint = DrawablePaint.fromDto(dto.getFogPaint());

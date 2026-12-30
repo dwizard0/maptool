@@ -25,6 +25,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import javax.annotation.Nullable;
 import net.rptools.maptool.client.AppPreferences;
 import net.rptools.maptool.client.MapTool;
 import net.rptools.maptool.language.I18N;
@@ -589,6 +590,15 @@ public class InitiativeList implements Serializable {
     // if (AppPreferences.getInitEnableServerSync())
     MapTool.serverCommand()
         .updateTokenInitiative(zoneId, ti.getId(), ti.isHolding(), ti.getState(), indexOf(ti));
+  }
+
+  /**
+   * Returns the id of the map this list belongs to, without looking the map up.
+   *
+   * @return the map's id, or {@code null} if the list belongs to none.
+   */
+  public @Nullable GUID getZoneId() {
+    return zoneId;
   }
 
   /**
