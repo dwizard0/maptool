@@ -253,8 +253,7 @@ public class Token implements Cloneable {
   private String layer = Zone.Layer.getDefaultPlayerLayer().toString();
   private transient Zone.Layer actualLayer;
 
-  private String propertyType =
-      MapTool.getCampaign().getCampaignProperties().getDefaultTokenPropertyType();
+  private String propertyType;
 
   private Integer haloColorValue;
   private transient Color haloColor;
@@ -413,7 +412,7 @@ public class Token implements Cloneable {
    * @param token the token to copy
    */
   public Token(Token token) {
-    this(token.name, token.getImageAssetId());
+    this(token.name, token.getImageAssetId(), token.propertyType);
 
     // Intentionally does not copy the Zone.
 
@@ -515,13 +514,27 @@ public class Token implements Cloneable {
     statSheet = token.statSheet;
   }
 
-  public Token() {}
+  public Token() {
+    propertyType = defaultPropertyType();
+  }
 
   public Token(String name, MD5Key assetId) {
+    this(name, assetId, defaultPropertyType());
+  }
+
+  /**
+   * Builds a token whose property type is already known, as for a copy or a token received over the
+   * network. Reads nothing from the client's campaign, which a server may not have.
+   */
+  private Token(String name, MD5Key assetId, String propertyType) {
     this.name = name;
     image = assetId;
+    this.propertyType = propertyType;
+  }
 
-    propertyType = MapTool.getCampaign().getCampaignProperties().getDefaultTokenPropertyType();
+  /** Returns the client's campaign's default property type, for a token made on this machine. */
+  private static String defaultPropertyType() {
+    return MapTool.getCampaign().getCampaignProperties().getDefaultTokenPropertyType();
   }
 
   /**
@@ -1814,9 +1827,18 @@ public class Token implements Cloneable {
    * @param aValue The new value for the property.
    */
   public void setAllStates(Object aValue) {
-    for (Object sname : MapTool.getCampaign().getTokenStatesMap().keySet()) {
+    for (Object sname : owningCampaign().getTokenStatesMap().keySet()) {
       setState(sname.toString(), aValue);
     }
+  }
+
+  /**
+   * Returns the campaign of the map this token is on, or the client's campaign for a token that is
+   * on no map in a campaign. On the server, a token's map belongs to the server's own campaign.
+   */
+  private Campaign owningCampaign() {
+    var campaign = zone == null ? null : zone.getCampaign();
+    return campaign != null ? campaign : MapTool.getCampaign();
   }
 
   public void resetProperty(String key) {
@@ -2728,7 +2750,7 @@ public class Token implements Cloneable {
   }
 
   public static Token fromDto(TokenDto dto) {
-    var token = new Token();
+    var token = new Token("", null, dto.getPropertyType());
     token.id = GUID.fromDto(dto.getId());
     token.beingImpersonated = dto.getBeingImpersonated();
     token.exposedAreaGUID = GUID.fromDto(dto.getExposedAreaGuid());
@@ -2770,7 +2792,6 @@ public class Token implements Cloneable {
     token.tokenShape = dto.getTokenShape();
     token.tokenType = dto.getTokenType();
     token.layer = dto.getLayer();
-    token.propertyType = dto.getPropertyType();
     token.haloColorValue = dto.hasHaloColor() ? dto.getHaloColor() : null;
     token.visionOverlayColorValue =
         dto.hasVisionOverlayColor() ? dto.getVisionOverlayColor() : null;
