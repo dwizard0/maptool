@@ -68,7 +68,7 @@ public class ServerMessageHandlerModelThreadTest {
           }
         };
     // The server's campaign isn't attached to the main bus, so its events go to its own bus.
-    server.getCampaign().getEvents().getOwnBus().register(subscriber);
+    ModelThread.invokeAndWait(server::getCampaign).getEvents().getOwnBus().register(subscriber);
 
     Zone zone = ZoneFactory.createZone();
     var msg =
@@ -105,7 +105,7 @@ public class ServerMessageHandlerModelThreadTest {
             removedOn.complete(Thread.currentThread().getName());
           }
         };
-    server.getCampaign().getEvents().getOwnBus().register(subscriber);
+    ModelThread.invokeAndWait(server::getCampaign).getEvents().getOwnBus().register(subscriber);
 
     var msg =
         Message.newBuilder()
