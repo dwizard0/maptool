@@ -50,7 +50,7 @@ public class ServerMessageHandlerInitiativeTest {
             new ServerPolicy(),
             PlayerDatabaseFactory.getDefaultPlayerDatabase("player", "gm"));
     var handler = new ServerMessageHandler(server);
-    Zone serverZone = server.getCampaign().getZone(zone.getId());
+    Zone serverZone = ModelThread.invokeAndWait(() -> server.getCampaign().getZone(zone.getId()));
 
     var list =
         InitiativeListDto.newBuilder()
