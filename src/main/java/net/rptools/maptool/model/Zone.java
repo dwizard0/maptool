@@ -1506,7 +1506,7 @@ public class Zone {
   // labels
   ///////////////////////////////////////////////////////////////////////////
   public void putLabel(Label label) {
-    boolean newLabel = labels.containsKey(label.getId());
+    boolean newLabel = !labels.containsKey(label.getId());
     labels.put(label.getId(), label);
 
     if (newLabel) {
